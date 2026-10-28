@@ -45,6 +45,10 @@ may contain typos or transliteration (e.g. "kvartil"->kvartal, "kvadirat"->m²,
   terrace is a usable outdoor terrace, distinct from a balcony; privateYard is
   a yard belonging to this property, not a shared courtyard. euroLayout is a
   euro-format / open-plan kitchen-living layout ("евродвушка", "euro-2").
+- commissionPercent: the realtor's fee as a percentage ("комиссия 50%" -> 50). commissionMonths: the fee as a number of
+  months of rent ("комиссия 1 месяц" -> 1). Only one of them, the one the text uses; null when there is no fee.
+- prepaidMonths: how many months of rent are paid in advance when the text says so ("оплата за 2 месяца вперёд",
+  "предоплата 3 месяца", "avans o lună" -> 2, 3, 1). The deposit is not prepaid rent: "залог 1 месяц" leaves it null.
 - confidence: your overall 0..1 certainty for this extraction.`;
 
 // Build the user payload: the cleaned text plus what the deterministic parser

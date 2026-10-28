@@ -70,6 +70,8 @@ const SCALAR_FIELDS = Object.freeze({
   depositAmount: 'depositAmount',
   commissionRequired: 'commission',
   commissionPercent: 'commissionPercent',
+  commissionMonths: 'commissionMonths',
+  prepaidMonths: 'prepaidMonths',
   negotiable: 'negotiable',
   parking: 'parking',
   elevator: 'elevator',

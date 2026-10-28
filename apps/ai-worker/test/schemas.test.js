@@ -95,3 +95,15 @@ test('candidate validation keeps multiple professions and derives adulthood from
   assert.equal(value.currency, 'UZS');
   assert.deepEqual(value.employmentTypes, ['full_time', 'part_time']);
 });
+
+test('months of rent: the fee and the advance payment are numbers of months, and an impossible count is dropped', async () => {
+  const { apartmentJsonSchema, ApartmentSchema, sanitizeApartment } = await import('../src/schemas/apartment.js');
+  assert.ok('prepaidMonths' in apartmentJsonSchema.properties && 'commissionMonths' in apartmentJsonSchema.properties);
+  const parsed = ApartmentSchema.parse({ prepaidMonths: 2, commissionMonths: 1, commissionPercent: null });
+  assert.equal(parsed.prepaidMonths, 2);
+  assert.equal(parsed.commissionMonths, 1);
+  const cleaned = sanitizeApartment({ prepaidMonths: 99, commissionMonths: 0, commissionPercent: 50 });
+  assert.equal(cleaned.prepaidMonths, null);
+  assert.equal(cleaned.commissionMonths, null);
+  assert.equal(cleaned.commissionPercent, 50);
+});

@@ -120,7 +120,7 @@ test('a listing the parser fully covered is not sent for extraction', () => {
     'rooms', 'bedrooms', 'bathrooms', 'areaSqm', 'floor', 'totalFloors',
     'newBuilding', 'balcony', 'airConditioner', 'gas', 'furnished',
     'petsAllowed', 'childrenAllowed', 'communalSeparated', 'deposit',
-    'depositAmount', 'commission', 'commissionPercent', 'negotiable',
+    'depositAmount', 'commission', 'commissionPercent', 'commissionMonths', 'prepaidMonths', 'negotiable',
     'parking', 'elevator', 'heating', 'hotWater', 'internet',
     'smokingAllowed', 'condition', 'dishwasher', 'terrace', 'privateYard', 'tv',
     'microwave', 'oven', 'bidet', 'walkInCloset', 'bathtub', 'shower', 'euroLayout',
@@ -393,4 +393,15 @@ test('the full enrichment merge keeps the amenity pass marker', () => {
     'UZ',
   );
   assert.equal(merged.ai.amenityPass, AMENITY_PASS_VERSION);
+});
+
+test('months paid in advance and the fee in months are filled by the model and kept when the parser left them empty', () => {
+  const listing = { source: 'olx', id: '10', city: 'Tashkent', rooms: 2 };
+  const merged = mergeApartmentAi(listing, result({ prepaidMonths: 2, commissionMonths: 1, rooms: 3 }), 'UZ');
+  assert.equal(merged.prepaidMonths, 2);
+  assert.equal(merged.commissionMonths, 1);
+  assert.equal(merged.rooms, 2, 'the parser still wins where it has an answer');
+  assert.ok(AI_FILLABLE_LISTING_FIELDS.includes('prepaidMonths') && AI_FILLABLE_LISTING_FIELDS.includes('commissionMonths'));
+  const already = mergeApartmentAi({ ...listing, prepaidMonths: 3 }, result({ prepaidMonths: 1 }), 'UZ');
+  assert.equal(already.prepaidMonths, 3, 'a stored value is not overwritten');
 });

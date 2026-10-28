@@ -51,6 +51,10 @@ const apartmentProperties = {
     depositAmount: { type: NUM },
     commissionRequired: { type: BOOL },
     commissionPercent: { type: NUM },
+    // The fee as a number of months of rent ("комиссия 1 месяц"), and the months of rent paid in advance
+    // ("оплата за 2 месяца вперёд"). Neither is the deposit.
+    commissionMonths: { type: NUM },
+    prepaidMonths: { type: NUM },
     priceAmount: { type: NUM },
     priceCurrency: { type: STR },
     pricePeriod: { type: STR, enum: ['day', 'week', 'month', 'total', null] },
@@ -121,6 +125,8 @@ export const ApartmentSchema = z.object({
   depositAmount: nullableNum,
   commissionRequired: nullableBool,
   commissionPercent: nullableNum,
+  commissionMonths: nullableNum,
+  prepaidMonths: nullableNum,
   priceAmount: nullableNum,
   priceCurrency: nullableStr,
   pricePeriod: z.enum(['day', 'week', 'month', 'total']).nullable().catch(null),
@@ -146,5 +152,7 @@ export function sanitizeApartment(v) {
   if (v.floor != null && v.floorsTotal != null && v.floor > v.floorsTotal) v.floorsTotal = null;
   if (v.bathrooms != null && (v.bathrooms < 1 || v.bathrooms > 10)) v.bathrooms = null;
   if (v.commissionPercent != null && (v.commissionPercent < 0 || v.commissionPercent > 100)) v.commissionPercent = null;
+  if (v.commissionMonths != null && (v.commissionMonths <= 0 || v.commissionMonths > 12)) v.commissionMonths = null;
+  if (v.prepaidMonths != null && (v.prepaidMonths <= 0 || v.prepaidMonths > 24)) v.prepaidMonths = null;
   return v;
 }

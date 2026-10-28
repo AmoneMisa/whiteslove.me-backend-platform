@@ -153,6 +153,9 @@ export function makeListing(partial) {
     minRentTerm: minLeaseTerm,
     availableFrom: partial?.availableFrom ?? fields.availableFrom ?? listing.availableFrom ?? null,
     utilitiesAmount: partial?.utilitiesAmount ?? fields.utilitiesAmount ?? listing.utilitiesAmount ?? null,
+    // Months of rent: the realtor's fee and the rent paid in advance (filled by the text model, kept through re-normalisation)
+    commissionMonths: partial?.commissionMonths ?? fields.commissionMonths ?? listing.commissionMonths ?? null,
+    prepaidMonths: partial?.prepaidMonths ?? fields.prepaidMonths ?? listing.prepaidMonths ?? null,
     amenities,
   };
 
