@@ -11,20 +11,21 @@ import { jobProfessionArea } from '../../vacancies/domain/aggregate'
 import { keepUsaForeignerCandidate } from '../../vacancies/domain/jobVisaSponsorship'
 import { groupJobPostings } from '../domain/jobActivity'
 import { findProbableJobOriginal } from '../domain/jobOriginal'
+import { createBackgroundCache, createSerialLane } from './backgroundCache'
 
 const SCHEMA_RE = /^[a-z_][a-z0-9_]*$/i
 const UPSERT_BATCH = 500
 const JOB_STATS_CACHE_TTL_MS = 60_000
 const JOB_STATS_CACHE_MAX_ENTRIES = 250
 const JOB_SALARY_TREND_MAX_POINTS = 750
+// How long a request waits for an aggregate nobody has computed yet. The website gives up after 20 s.
+const JOB_COUNTS_WAIT_MS = 7_000
+const JOB_STATS_WAIT_MS = 2_000
+const JOB_TOTALS_TTL_MS = 10 * 60_000
+const JOB_STALE_TTL_MS = 6 * 60 * 60_000
 
 let pool: Pool | undefined
 let schemaReady: Promise<void> | undefined
-
-const jobStatsCache = new BoundedTtlCache<string, JobStats>({
-  maxEntries: JOB_STATS_CACHE_MAX_ENTRIES,
-  defaultTtlMs: JOB_STATS_CACHE_TTL_MS,
-})
 
 function databaseUrl(): string {
   return String(process.env.JOBS_DATABASE_URL || process.env.HIRING_DATABASE_URL || '').trim()
@@ -625,35 +626,125 @@ function statsCacheKey(query: JobQuery): string {
   })
 }
 
-// Statistics aggregate every matching vacancy (medians per source, country,
-// profession, city...), ~37 s cold at 80k vacancies. A request gets the
-// fresh result when there is one, otherwise the last result while a single
-// background refresh recomputes it; only a query never seen before waits.
-const staleJobStats = new BoundedTtlCache<string, JobStats>({
+// Statistics and counts aggregate every matching vacancy (medians per source,
+// country, profession, city...) and take far longer than the list itself. The
+// feed does not depend on them: it takes the cached result, waits briefly for a
+// new query and otherwise answers without it. Each kind runs one at a time, so
+// at least two pool connections stay free for lists.
+const statsLane = createSerialLane()
+const countsLane = createSerialLane()
+
+const jobStatsCache = createBackgroundCache<JobStats>({
+  freshMs: JOB_STATS_CACHE_TTL_MS,
+  staleMs: JOB_STALE_TTL_MS,
   maxEntries: JOB_STATS_CACHE_MAX_ENTRIES,
-  defaultTtlMs: 6 * 60 * 60_000,
+  lane: statsLane,
+  onError: (error) => console.warn('[jobs:db] stats refresh failed:', error.message),
 })
-const refreshingJobStats = new Map<string, Promise<JobStats>>()
+
+type JobCounts = { total: number; sources: Record<string, number> }
+const jobCountsCache = createBackgroundCache<JobCounts>({
+  freshMs: JOB_STATS_CACHE_TTL_MS,
+  staleMs: JOB_STALE_TTL_MS,
+  maxEntries: JOB_STATS_CACHE_MAX_ENTRIES,
+  lane: countsLane,
+  onError: (error) => console.warn('[jobs:db] count refresh failed:', error.message),
+})
+
+type JobTotals = { databaseTotal: number; loadedSources: string[] }
+const jobTotalsCache = createBackgroundCache<JobTotals>({
+  freshMs: JOB_TOTALS_TTL_MS,
+  staleMs: JOB_STALE_TTL_MS,
+  maxEntries: 1,
+  lane: countsLane,
+  onError: (error) => console.warn('[jobs:db] totals refresh failed:', error.message),
+})
 
 async function queryJobStats(query: JobQuery): Promise<JobStats> {
   const cacheKey = statsCacheKey(query)
-  const fresh = jobStatsCache.get(cacheKey)
-  if (fresh) return fresh
-  let refresh = refreshingJobStats.get(cacheKey)
-  if (!refresh) {
-    refresh = computeJobStats(query, cacheKey).finally(() => refreshingJobStats.delete(cacheKey))
-    refreshingJobStats.set(cacheKey, refresh)
-  }
-  const stale = staleJobStats.get(cacheKey)
-  if (stale) {
-    refresh.catch((error) => console.warn('[jobs:db] stats refresh failed:', (error as Error).message))
-    return stale
-  }
-  return refresh
+  const stats = await jobStatsCache.get(cacheKey, () => computeJobStats(query), JOB_STATS_WAIT_MS)
+  return stats ?? emptyStats()
 }
 
-async function computeJobStats(query: JobQuery, cacheKey: string): Promise<JobStats> {
+async function computeJobCounts(query: JobQuery): Promise<JobCounts> {
+  const sql = sqlBuilder()
+  const where = filteredWhere(query, sql)
+  const result = await db().query({
+    text: `
+      SELECT source, COUNT(*)::int AS count
+      FROM ${schema()}.vacancies WHERE ${where} GROUP BY source
+    `,
+    values: sql.values,
+  })
+  const sources: Record<string, number> = {}
+  let total = 0
+  for (const row of result.rows) {
+    sources[row.source] = Number(row.count) || 0
+    total += sources[row.source]!
+  }
+  return { total, sources }
+}
 
+async function computeJobTotals(): Promise<JobTotals> {
+  const result = await db().query(`
+    SELECT source, COUNT(*)::int AS count
+    FROM ${schema()}.vacancies WHERE active = TRUE GROUP BY source ORDER BY source
+  `)
+  return {
+    databaseTotal: result.rows.reduce((sum, row) => sum + (Number(row.count) || 0), 0),
+    loadedSources: result.rows.map((row) => row.source),
+  }
+}
+
+/**
+ * Newest/oldest across chosen countries: take the first rows of each country from
+ * the (country, posted_at) index and merge them. A single `country = ANY(...)`
+ * query walks the date index instead and reads millions of other countries' rows
+ * before it finds a page of a rare one.
+ */
+function pageQuery(query: JobQuery): { text: string; values: unknown[] } {
+  const sql = sqlBuilder()
+  const where = filteredWhere(query, sql)
+  const order = orderBy(query.sort)
+  const offset = (query.page - 1) * query.pageSize
+  const columns = `data, first_seen_at, posted_at,
+    (SELECT count(*)::int FROM ${schema()}.posting_history h
+      WHERE h.identity_key = vacancies.identity_key AND h.kind = 'date_updated') AS date_update_count`
+
+  if (!query.countries.length || (query.sort !== 'date' && query.sort !== 'oldest')) {
+    const limit = sql.add(query.pageSize)
+    const skip = sql.add(offset)
+    return {
+      text: `SELECT ${columns} FROM ${schema()}.vacancies WHERE ${where} ORDER BY ${order} LIMIT ${limit} OFFSET ${skip}`,
+      values: sql.values,
+    }
+  }
+
+  const countries = sql.add([...new Set(query.countries)])
+  const reach = sql.add(offset + query.pageSize)
+  const limit = sql.add(query.pageSize)
+  const skip = sql.add(offset)
+  return {
+    text: `
+      WITH page AS (
+        SELECT found.identity_key, found.posted_at
+        FROM unnest(${countries}::text[]) AS wanted(code)
+        CROSS JOIN LATERAL (
+          SELECT identity_key, posted_at FROM ${schema()}.vacancies
+          WHERE ${where} AND country = wanted.code
+          ORDER BY ${order} LIMIT ${reach}
+        ) found
+        ORDER BY ${order} LIMIT ${limit} OFFSET ${skip}
+      )
+      SELECT ${columns} FROM ${schema()}.vacancies
+      WHERE identity_key IN (SELECT identity_key FROM page)
+      ORDER BY ${order}
+    `,
+    values: sql.values,
+  }
+}
+
+async function computeJobStats(query: JobQuery): Promise<JobStats> {
   const sql = sqlBuilder()
   const where = filteredWhere(query, sql)
   const result = await db().query({
@@ -798,8 +889,6 @@ async function computeJobStats(query: JobQuery, cacheKey: string): Promise<JobSt
   stats.byWorkMode = { ...emptyStats().byWorkMode, ...(stats.byWorkMode || {}) }
   stats.byRelocation = { ...emptyStats().byRelocation, ...(stats.byRelocation || {}) }
   stats.byEmploymentKind = { ...emptyStats().byEmploymentKind, ...(stats.byEmploymentKind || {}) }
-  jobStatsCache.set(cacheKey, stats)
-  staleJobStats.set(cacheKey, stats)
   return stats
 }
 
@@ -808,61 +897,31 @@ export async function queryJobsDb(query: JobQuery): Promise<(JobResponse & { loa
   try {
     await ensureSchema()
 
-    const pageSql = sqlBuilder()
-    const pageWhere = filteredWhere(query, pageSql)
-    const pageLimit = pageSql.add(query.pageSize)
-    const pageOffset = pageSql.add((query.page - 1) * query.pageSize)
-
-    const summarySql = sqlBuilder()
-    const summaryWhere = filteredWhere(query, summarySql)
-
-    const [pageResult, summaryResult, stats] = await Promise.all([
-      db().query({
-        text: `
-          SELECT data, first_seen_at, posted_at,
-            (SELECT count(*)::int FROM ${schema()}.posting_history h
-              WHERE h.identity_key = vacancies.identity_key AND h.kind = 'date_updated') AS date_update_count
-          FROM ${schema()}.vacancies
-          WHERE ${pageWhere}
-          ORDER BY ${orderBy(query.sort)}
-          LIMIT ${pageLimit} OFFSET ${pageOffset}
-        `,
-        values: pageSql.values,
-      }),
-      db().query({
-        text: `
-          WITH filtered_sources AS (
-            SELECT source FROM ${schema()}.vacancies WHERE ${summaryWhere}
-          ), source_counts AS (
-            SELECT source, COUNT(*)::int AS count FROM filtered_sources GROUP BY source
-          )
-          SELECT
-            (SELECT COUNT(*)::int FROM ${schema()}.vacancies WHERE active = TRUE) AS database_total,
-            COALESCE((SELECT jsonb_agg(source ORDER BY source) FROM (
-              SELECT DISTINCT source FROM ${schema()}.vacancies WHERE active = TRUE
-            ) active_sources), '[]'::jsonb) AS loaded_sources,
-            (SELECT COUNT(*)::int FROM filtered_sources) AS total,
-            COALESCE((SELECT jsonb_object_agg(source, count) FROM source_counts), '{}'::jsonb) AS sources
-        `,
-        values: summarySql.values,
-      }),
+    const [pageResult, counts, totals, stats] = await Promise.all([
+      db().query(pageQuery(query)),
+      jobCountsCache.get(statsCacheKey(query), () => computeJobCounts(query), JOB_COUNTS_WAIT_MS),
+      jobTotalsCache.get('all', computeJobTotals, JOB_COUNTS_WAIT_MS),
       queryJobStats(query),
     ])
 
-    const summary = summaryResult.rows[0]
-    if (!summary || (Number(summary.database_total) || 0) === 0) return null
+    if (totals && totals.databaseTotal === 0) return null
+
+    // Until the count is ready: what is known to exist, plus one if this page is full.
+    const seen = pageResult.rows.length
+      ? (query.page - 1) * query.pageSize + pageResult.rows.length + (pageResult.rows.length === query.pageSize ? 1 : 0)
+      : 0
 
     return {
       jobs: pageResult.rows.filter((row) => row.data).map((row) => ({...row.data,
         activitySummary: {firstSeenAt: row.first_seen_at, dateUpdateCount: row.date_update_count,
           latestSourcePublishedAt: row.date_update_count > 0 ? row.posted_at : null},
       })),
-      total: Number(summary.total) || 0,
+      total: counts?.total ?? seen,
       page: query.page,
       pageSize: query.pageSize,
-      sources: summary.sources || {},
+      sources: counts?.sources ?? {},
       stats,
-      loadedSources: summary.loaded_sources || [],
+      loadedSources: totals?.loadedSources ?? [],
     }
   } catch (error) {
     console.warn('[jobs:db] indexed read failed:', (error as Error).message)
