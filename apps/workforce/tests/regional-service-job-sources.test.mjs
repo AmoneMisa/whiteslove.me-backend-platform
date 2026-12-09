@@ -28,6 +28,20 @@ test('service feed catalog covers Korea and Uzbekistan service categories', () =
   }
 })
 
+test('JobKorea service parser ignores per-request traceId so repeated fetches match', () => {
+  const feed = REGIONAL_SERVICE_JOB_FEEDS.find((item) => item.label.includes('Barista'))
+  assert.ok(feed)
+  const page = (trace) =>
+    `<a href="https://www.jobkorea.co.kr/Recruit/GI_Read/50000340?Oem_Code=C1&amp;listno=5&amp;traceId=${trace}">바리스타 모집</a>`
+
+  const first = parseJobKoreaServicePage(page('aaa'), feed)
+  const second = parseJobKoreaServicePage(page('bbb'), feed)
+
+  assert.equal(first[0].url, 'https://www.jobkorea.co.kr/Recruit/GI_Read/50000340')
+  assert.equal(first[0].id, second[0].id)
+  assert.equal(first[0].url, second[0].url)
+})
+
 test('JobKorea service parser maps waiter-style detail links as board vacancies', () => {
   const feed = REGIONAL_SERVICE_JOB_FEEDS.find((item) => item.label.includes('Waitstaff'))
   assert.ok(feed)

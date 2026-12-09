@@ -166,13 +166,25 @@ function serviceJob(
   }
 }
 
+/**
+ * JobKorea appends a per-request `traceId` (plus list position and search terms) to every detail link. Used as the
+ * vacancy identity, each fetch of the same 20 postings produced 20 "new" vacancies, and the crawler -- which compares
+ * pages by link -- never saw a repeated page, so one task ran forever and held the worker. The posting is identified by
+ * its numeric id alone.
+ */
+export function canonicalJobKoreaUrl(url: string | undefined): string | undefined {
+  if (!url) return url
+  const match = /^(https?:\/\/[^/?#]+\/Recruit\/GI_Read\/\d+)/i.exec(url)
+  return match ? match[1] : url
+}
+
 export function parseJobKoreaServicePage(html: string, feed: ServiceFeed): Job[] {
   const byUrl = new Map<string, Job>()
   const re = /<a\b[^>]*href=["']([^"']*\/Recruit\/GI_Read\/\d+[^"']*)["'][^>]*>([\s\S]*?)<\/a>/gi
   let match: RegExpExecArray | null
 
   while ((match = re.exec(html))) {
-    const url = absoluteUrl(match[1]!, feed.url)
+    const url = canonicalJobKoreaUrl(absoluteUrl(match[1]!, feed.url))
     if (!url || byUrl.has(url)) continue
     const title = stripHtml(match[2])
     if (title.length < 3 || title.length > 180) continue
@@ -240,7 +252,8 @@ export async function fetchRegionalServiceJobTarget(target: string): Promise<Job
 
   const run = await crawlStandardJobBoard({
     key: `regional-service:${feedKey(feed)}`,
-    fetchPage: () => fetchFeedPage(feed),
+    // Both feed URLs are single result pages; asking for "page 2" would return the same page again.
+    fetchPage: (page) => (page > 1 ? Promise.resolve('') : fetchFeedPage(feed)),
     parsePage: (html) => feed.kind === 'jobkorea'
       ? parseJobKoreaServicePage(html, feed)
       : parseOlxUzServicePage(html, feed),
