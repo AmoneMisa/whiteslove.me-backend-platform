@@ -233,10 +233,25 @@ function salaryFields(text: string): Pick<Job, 'salaryMin' | 'salaryMax' | 'sala
   }
 }
 
-function postedAt(value: unknown, fallbackText = ''): string {
-  const direct = Date.parse(String(value || ''))
-  if (Number.isFinite(direct)) return new Date(direct).toISOString()
-  return parseHiringActivityDate(fallbackText) || new Date().toISOString()
+const FUTURE_TOLERANCE_MS = 86_400_000
+
+/**
+ * Himalayas sends `pubDate` as Unix seconds. `Date.parse` rejects such a string, so the date used to be guessed from
+ * the description text and could land a year ahead ("Nov 12" -> 2027), pinning the vacancy to the top of every feed.
+ * A posting date in the future is never trusted.
+ */
+export function postedAt(value: unknown, fallbackText = ''): string {
+  const now = Date.now()
+  const numeric = typeof value === 'number' || (typeof value === 'string' && /^\d{9,13}$/.test(value.trim()))
+    ? Number(value)
+    : NaN
+  const direct = Number.isFinite(numeric)
+    ? (numeric < 1e11 ? numeric * 1000 : numeric)
+    : Date.parse(String(value || ''))
+  if (Number.isFinite(direct) && direct <= now + FUTURE_TOLERANCE_MS) return new Date(direct).toISOString()
+  const fromText = Number.isFinite(direct) ? null : parseHiringActivityDate(fallbackText)
+  if (fromText && Date.parse(fromText) <= now + FUTURE_TOLERANCE_MS) return fromText
+  return new Date(now).toISOString()
 }
 
 function sameHostFamily(candidate: URL, base: URL): boolean {
