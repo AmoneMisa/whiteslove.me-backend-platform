@@ -11,6 +11,7 @@ import {
 } from '../shared/jobs/jobsPgQueue'
 import { allHiringTargets, refreshHiringTarget } from './hiringRuntime'
 import { communityJobBoardHosts, configuredSources, refreshSource } from './jobsRuntime'
+import { TaskDeadlineError, withTaskDeadline } from './taskDeadline'
 import { WORKER_HEALTH_ID, workerHealthReporter } from './workerHealthRuntime'
 import { hiringDbEnabled, purgeStaleCandidatesNow } from '../server/hiring/infrastructure/database'
 
@@ -31,6 +32,10 @@ if (!['vacancies', 'cv'].includes(WORKFORCE_DOMAIN)) {
 const ALLOWED_TASK_TYPES = WORKFORCE_DOMAIN === 'vacancies'
   ? ['jobs.refresh.source']
   : ['hiring.refresh.channel']
+// Vacancy tasks only; 0 turns it off.
+const TASK_DEADLINE_MS = WORKFORCE_DOMAIN === 'vacancies'
+  ? Number(process.env.JOBS_QUEUE_TASK_DEADLINE_SECONDS || 7_200) * 1000
+  : 0
 
 let stopping = false
 let lastDispatchAt = 0
@@ -292,7 +297,7 @@ async function executeWithLeaseHeartbeat(task: NonNullable<Awaited<ReturnType<ty
   timer.unref()
 
   try {
-    const result = await executeTask(task)
+    const result = await withTaskDeadline(executeTask(task), TASK_DEADLINE_MS)
     clearInterval(timer)
     if (heartbeatPromise) await heartbeatPromise
     if (lostLease) throw new Error('execution lost queue lease')
@@ -336,6 +341,12 @@ async function processOneTask() {
         `[jobs:worker] failed to transition task ${task.id}:`,
         failError instanceof Error ? failError.message : String(failError),
       )
+    }
+    // The abandoned task is still running and cannot be cancelled. Exit so it stops holding memory and
+    // connections; Compose (`restart: unless-stopped`) starts a clean worker.
+    if (error instanceof TaskDeadlineError) {
+      console.error(`[jobs:worker] restarting after stuck task target=${task.target}`)
+      process.exit(1)
     }
   }
 
