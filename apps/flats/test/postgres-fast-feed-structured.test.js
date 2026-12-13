@@ -117,7 +117,10 @@ test('fast member SQL covers scalar, relation, boolean and spatial filters', () 
   assert.match(where, /m\.property_type =/);
   assert.match(where, /m\.deal_type =/);
   assert.match(where, /m\.by_agency = FALSE/);
-  assert.match(where, /UPPER\(m\.currency\)/);
+  // A price in another currency is compared with the stored USD price (migration 067), not converted per row.
+  assert.match(where, /m\.price_usd >= /);
+  assert.match(where, /m\.price_usd <= /);
+  assert.doesNotMatch(where, /m\.currency/);
   assert.match(where, /m\.rooms >=/);
   assert.match(where, /m\.area_sqm >=/);
   assert.match(where, /m\.bedrooms >=/);
