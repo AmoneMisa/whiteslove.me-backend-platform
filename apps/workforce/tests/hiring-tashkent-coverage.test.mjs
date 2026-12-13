@@ -80,13 +80,17 @@ test('hh.uz Tashkent resume cards map recent active candidates and reject not-lo
 })
 
 test('UzJobs locked resume table rows still become anonymized hiring candidates', () => {
+  // Relative to today: the parser keeps only candidates active within MAX_AGE_MONTHS, so a fixed date expires.
+  const recent = new Date(Date.now() - 3 * 86_400_000)
+  const pad = (value) => String(value).padStart(2, '0')
+  const activity = `${pad(recent.getUTCDate())}.${pad(recent.getUTCMonth() + 1)}.${recent.getUTCFullYear()} 10:15:00`
   const html = `
     <table>
       <tr>
         <td>100046</td>
         <td>Services / Administrator<br>Trade and sales / Sales manager</td>
         <td>Tashkent</td>
-        <td>29.08.2026 10:15:00</td>
+        <td>${activity}</td>
       </tr>
     </table>
   `
