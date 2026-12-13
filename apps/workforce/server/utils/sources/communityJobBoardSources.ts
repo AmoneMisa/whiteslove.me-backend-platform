@@ -24,6 +24,8 @@ type CommunityBoard = {
   remoteByDefault?: boolean
   directEmployer?: boolean
   allowExternalJobLinks?: boolean
+  /** The board's own vacancy URL shape, when the generic heuristic also matches its navigation links. */
+  jobPath?: RegExp
   pageUrl?: (page: number) => string
   parsePage?: (html: string, board: CommunityBoard, pageUrl: string) => Job[]
   detailParse?: (html: string, summary: Job) => Job | null
@@ -105,7 +107,15 @@ export const COMMUNITY_JOB_BOARDS: CommunityBoard[] = [
   // Disabled 2026-09-28: blocks this server's address (also through job-browser-fetcher).
   // { key: 'remotehub', label: 'RemoteHub', url: 'https://www.remotehub.com/jobs', remoteByDefault: true },
   { key: 'remote4me', label: 'Remote4Me', url: 'https://remote4.me/', remoteByDefault: true },
-  { key: 'dailyremote', label: 'DailyRemote', url: 'https://dailyremote.com/', remoteByDefault: true },
+  // Every listing page also links /job-titles and /tools/job-application-tracker, which the generic heuristic
+  // takes for vacancies; undated, they kept every page looking fresh so the date boundary was never reached.
+  {
+    key: 'dailyremote',
+    label: 'DailyRemote',
+    url: 'https://dailyremote.com/',
+    remoteByDefault: true,
+    jobPath: /^\/remote-job\/[^/]+-\d+\/?$/i,
+  },
   { key: 'remote-com', label: 'Remote', url: 'https://remote.com/jobs', remoteByDefault: true },
   { key: 'remote-jobs', label: 'Remote Jobs', url: 'https://remotejobs.com/', remoteByDefault: true },
   { key: 'workew', label: 'Workew', url: 'https://workew.com/', remoteByDefault: true },
@@ -249,7 +259,11 @@ export function postedAt(value: unknown, fallbackText = ''): string {
     ? (numeric < 1e11 ? numeric * 1000 : numeric)
     : Date.parse(String(value || ''))
   if (Number.isFinite(direct) && direct <= now + FUTURE_TOLERANCE_MS) return new Date(direct).toISOString()
-  const fromText = Number.isFinite(direct) ? null : parseHiringActivityDate(fallbackText)
+  // A non-ISO date value ("23 Weeks Ago" from a card attribute) is read before the free text, which can
+  // contain unrelated durations.
+  const fromText = Number.isFinite(direct)
+    ? null
+    : parseHiringActivityDate(typeof value === 'string' ? value : '') || parseHiringActivityDate(fallbackText)
   if (fromText && Date.parse(fromText) <= now + FUTURE_TOLERANCE_MS) return fromText
   return new Date(now).toISOString()
 }
@@ -387,7 +401,7 @@ function parseAnchors(html: string, board: CommunityBoard, baseUrl: string): Job
       continue
     }
     if (!board.allowExternalJobLinks && !sameHostFamily(parsed, base)) continue
-    if (!looksLikeJobUrl(parsed)) continue
+    if (board.jobPath ? !board.jobPath.test(parsed.pathname) : !looksLikeJobUrl(parsed)) continue
 
     const title = stripHtml(match[2] || '').replace(/\s+/g, ' ').trim()
     if (title.length < 3 || title.length > 220) continue
@@ -403,7 +417,10 @@ function parseAnchors(html: string, board: CommunityBoard, baseUrl: string): Job
     const end = anchors[index + 1]?.index ?? Math.min(html.length, anchor.end + 2_000)
     const card = html.slice(start, end)
     const text = stripHtml(card).slice(0, 4_000)
+    // DailyRemote keeps the date only in an attribute of an empty span (`data-posted="23 Weeks Ago"`), which
+    // stripHtml drops. Read it from this card's own markup (after its anchor), not the previous card's tail.
     const timeValue = card.match(/<time\b[^>]*datetime=["']([^"']+)["']/i)?.[1]
+      || html.slice(anchor.end, end).match(/\bdata-posted=["']([^"']+)["']/i)?.[1]
     const company = stripHtml(
       card.match(/<[^>]+(?:class|data-testid|itemprop)=["'][^"']*(?:company|employer|hiring-organization)[^"']*["'][^>]*>([\s\S]{0,400}?)<\/[^>]+>/i)?.[1] || '',
     )
@@ -424,7 +441,7 @@ function parseAnchors(html: string, board: CommunityBoard, baseUrl: string): Job
   return [...byUrl.values()]
 }
 
-function parseBoardPage(html: string, board: CommunityBoard, baseUrl: string): Job[] {
+export function parseBoardPage(html: string, board: CommunityBoard, baseUrl: string): Job[] {
   const byUrl = new Map<string, Job>()
   for (const job of [...parseJsonLd(html, board), ...parseAnchors(html, board, baseUrl)]) {
     byUrl.set(job.url, job)
