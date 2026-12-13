@@ -175,7 +175,9 @@ export async function preparePublicListing(listing, country, {refreshGeo = false
   // the separate lookup.
   const loadLines = storedLine === undefined
     ? loadStoredListingLinesWithRegistry
-    : async (ids) => new Map(storedLine ? ids.map((id) => [id, storedLine]) : []);
+    : (ids) => loadStoredListingLinesWithRegistry(ids, undefined, {
+      storedLines: new Map(storedLine ? ids.map((id) => [id, storedLine]) : []),
+    });
   const [withLine] = await withinBudget(
     'listing lines',
     () => attachListingLines([attachContactActions(prepared)], {loadLines}),

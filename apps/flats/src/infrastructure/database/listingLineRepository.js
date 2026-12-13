@@ -30,9 +30,9 @@ export async function loadStoredListingLines(listingIds, client = pool) {
  * Stored lines plus the registry signal of the same page of listings, merged per listing id. A listing may have a
  * signal and no line; the registry signal is optional and a failed lookup of it never hides the lines.
  */
-export async function loadStoredListingLinesWithRegistry(listingIds, client = pool) {
+export async function loadStoredListingLinesWithRegistry(listingIds, client = pool, {storedLines} = {}) {
   const [lines, signals] = await Promise.all([
-    loadStoredListingLines(listingIds, client),
+    storedLines === undefined ? loadStoredListingLines(listingIds, client) : new Map(storedLines),
     loadRegistrySignals(listingIds, client).catch(() => new Map()),
   ]);
   for (const [id, { category, sources }] of signals) {

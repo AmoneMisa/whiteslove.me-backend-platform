@@ -29,6 +29,31 @@ test('a failed signal lookup never hides the lines', async () => {
   assert.equal((await loadStoredListingLinesWithRegistry([1], client)).get(1).line, 'steady');
 });
 
+test('public-id reads reuse the joined line while still looking up the registry signal', async () => {
+  const calls = [];
+  const client = {query: async (sql) => {
+    calls.push(sql);
+    assert.ok(!sql.includes('FROM platform.listing_lines '), 'the public-id route already joined the line');
+    return {rows: [
+      {listing_id: '1', category: 'hidden_agent', sources: ['https://example.test/source']},
+      {listing_id: '2', category: 'trusted', sources: []},
+    ]};
+  }};
+  const storedLines = new Map([[1, {line: 'multi_listing', otherProperties: 2}]]);
+  const merged = await loadStoredListingLinesWithRegistry([1, 2], client, {storedLines});
+  assert.equal(calls.length, 1);
+  assert.deepEqual(merged.get(1), {line: 'multi_listing', otherProperties: 2,
+    registrySignal: 'hidden_agent', registrySources: ['https://example.test/source']});
+  assert.deepEqual(merged.get(2), {line: null, otherProperties: 0, registrySignal: 'trusted', registrySources: []});
+  assert.deepEqual(storedLines.get(1), {line: 'multi_listing', otherProperties: 2});
+});
+
+test('a failed optional registry lookup preserves a public-id joined line', async () => {
+  const storedLines = new Map([[1, {line: 'steady', otherProperties: 0}]]);
+  const client = {query: async () => { throw new Error('registry unavailable'); }};
+  assert.deepEqual(await loadStoredListingLinesWithRegistry([1], client, {storedLines}), storedLines);
+});
+
 test('the refresh excludes ambiguous contacts and restricted subjects in SQL, and reports counts', async () => {
   let sql = '';
   const client = { query: async (text) => { sql = text; return { rows: [{ upserted: 3, removed: 1 }] }; } };
