@@ -1,4 +1,5 @@
 import { useStateStore } from '~~/server/utils/support/stateStore'
+import { eventLoopYielder } from '~~/server/utils/support/eventLoopYield'
 import {
   closeJobsByKeys,
   jobIdentityKey,
@@ -243,14 +244,20 @@ async function tellSearchIndex(changed: Job[], removed: Array<Pick<Job, 'source'
   }
 }
 
-async function mergeFetchedSourceToPostgres(source: JobSource, jobs: Job[]) {
-  const now = Date.now()
+/**
+ * Fetched vacancies as they will be stored: closed ones split off, the rest enriched and filtered by the same rules
+ * prune() applies. Enrichment costs ~18 ms per vacancy, so a large source (DailyRemote, ~100k) would block the event
+ * loop for half an hour, starving the lease heartbeat and the task deadline; the loop yields between slices.
+ */
+export async function prepareFetchedJobs(jobs: Job[], now: number) {
   const nowIso = new Date(now).toISOString()
   const oldestPosted = now - MAX_AGE_DAYS * 86_400_000
   const closed: string[] = []
   const incoming = new Map<string, StoredJob>()
+  const yieldToEventLoop = eventLoopYielder()
 
   for (const fetched of jobs) {
+    await yieldToEventLoop()
     if (fetched.vacancyStatus === 'closed' || fetched.hiringKind === 'closed_vacancy') {
       closed.push(jobIdentityKey(fetched))
       continue
@@ -261,6 +268,13 @@ async function mergeFetchedSourceToPostgres(source: JobSource, jobs: Job[]) {
     if (!isVisible(enriched) || Number.isNaN(posted) || posted < oldestPosted) continue
     incoming.set(jobIdentityKey(enriched), enriched)
   }
+  return { closed, incoming }
+}
+
+async function mergeFetchedSourceToPostgres(source: JobSource, jobs: Job[]) {
+  const now = Date.now()
+  const nowIso = new Date(now).toISOString()
+  const { closed, incoming } = await prepareFetchedJobs(jobs, now)
 
   // A fresh fetch has no AI state; the stored one is carried over, as the snapshot merge did.
   const aiState = await loadJobsAiState([...incoming.keys()])
