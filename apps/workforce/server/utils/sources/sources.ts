@@ -1,9 +1,7 @@
 // Direct source adapters only. Paginated, multi-board and multi-channel sources
 // are exposed as durable queue targets in dedicated target modules.
 
-import { XMLParser } from 'fast-xml-parser'
-import type { Job } from '~~/shared/contracts/jobs'
-import { detectWorkModes } from '../hiring/hiringLexicon'
+import type { Job, Seniority } from '~~/shared/contracts/jobs'
 import { crawlStandardJobBoard } from './cyclicJobBoardCrawler'
 
 const UA = 'jobFinder/1.0 (job aggregator; contact: admin@whiteslove.me)'
@@ -38,8 +36,8 @@ async function fetchJson<T>(url: string, init?: RequestInit): Promise<T> {
   return response.json() as Promise<T>
 }
 
-async function fetchText(url: string): Promise<string> {
-  const response = await fetch(url, { headers: { 'User-Agent': UA } })
+async function fetchText(url: string, headers: Record<string, string> = {}): Promise<string> {
+  const response = await fetch(url, { headers: { 'User-Agent': UA, ...headers } })
   if (!response.ok) throw new Error(`${new URL(url).host} -> ${response.status}`)
   return response.text()
 }
@@ -138,65 +136,63 @@ export async function fetchJobicy(_q: string): Promise<Job[]> {
   }))
 }
 
-const DEVKG_RSS_URL = 'https://devkg.com/rss/jobs.xml'
+// DevKG dropped its RSS feed (/rss/jobs.xml answers 404 since the site
+// redesign). Its own pages read the public JSON API: `/api/jobs?page=N`,
+// 20 postings a page, newest `publishedAt` first, an empty page past the end.
+// `X-Locale: ru` makes `path` the Russian page (/ru/vakansiya-...).
+const DEVKG_API_URL = 'https://devkg.com/api/jobs'
 
-function parseDevKgAmount(value: string | undefined): number | undefined {
-  if (!value) return undefined
-  const amount = Number(value.replace(/\s/g, '').replace(',', '.'))
-  return Number.isFinite(amount) ? amount : undefined
+const DEVKG_EMPLOYMENT: Record<string, string> = { FULLTIME: 'full-time', PARTTIME: 'part-time' }
+const DEVKG_SENIORITY: Record<string, Seniority> = {
+  INTERN: 'intern',
+  JUNIOR: 'junior',
+  MIDDLE: 'middle',
+  SENIOR: 'senior',
 }
 
-function parseDevKgSalary(text: string): Pick<Job, 'salaryMin' | 'salaryMax' | 'salaryCurrency'> {
-  const match = text.match(
-    /\b(от|до)?\s*([\d\s]+(?:[.,]\d+)?)\s*(?:[-–—]\s*([\d\s]+(?:[.,]\d+)?))?\s*(KGS|USD|EUR)\b/i,
-  )
-  if (!match) return {}
-  const qualifier = match[1]?.toLowerCase()
-  const first = parseDevKgAmount(match[2])
-  const second = parseDevKgAmount(match[3])
-  return {
-    salaryMin: qualifier === 'до' ? undefined : first,
-    salaryMax: second ?? (qualifier === 'до' ? first : undefined),
-    salaryCurrency: match[4]!.toUpperCase(),
-  }
+const positiveAmount = (value: unknown): number | undefined =>
+  typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined
+
+export function parseDevKgPage(raw: string): Job[] {
+  const data = JSON.parse(raw) as { result?: { items?: any[] } }
+  return (data.result?.items || [])
+    .filter((item) => item && item.id && !item.archived)
+    .map((item): Job => {
+      const salaryMin = positiveAmount(item.priceFrom)
+      const salaryMax = positiveAmount(item.priceTo)
+      const hasSalary = salaryMin !== undefined || salaryMax !== undefined
+      const city = String(item.city || '').trim()
+      const country = item.country === 'KG' ? 'Kyrgyzstan' : ''
+      const remote = item.type === 'REMOTE' || item.type === 'OFFICE_AND_REMOTE'
+      return {
+        id: `devkg-${item.id}`,
+        title: String(item.position || '').trim() || 'Untitled vacancy',
+        company: String(item.company?.name || '').trim() || 'DevKG employer',
+        location: [city, country].filter(Boolean).join(', ') || (remote ? 'Remote' : 'Kyrgyzstan'),
+        url: `https://devkg.com${item.path || `/ru/vakansiya-${item.slug}`}`,
+        source: 'devkg',
+        remote,
+        tags: ['DevKG', 'Kyrgyzstan', ...(Array.isArray(item.tags) ? item.tags : [])].slice(0, 8),
+        postedAt: new Date(item.publishedAt).toISOString(),
+        employmentType: DEVKG_EMPLOYMENT[item.dayActivity] || undefined,
+        seniority: DEVKG_SENIORITY[item.experience] || undefined,
+        salaryMin,
+        salaryMax,
+        salaryCurrency: hasSalary ? item.currency || undefined : undefined,
+        salaryPeriod: hasSalary && item.salary === 'MONTHLY' ? 'month' : undefined,
+        description: String(item.description || '').slice(0, DESC_MAX),
+      }
+    })
 }
 
-// DevKG publishes the full public RSS feed directly.
 export async function fetchDevKg(q: string): Promise<Job[]> {
   if (process.env.DEVKG_SOURCE === 'off') return []
-  const xml = await fetchText(DEVKG_RSS_URL)
-  const parsed = new XMLParser({ ignoreAttributes: false }).parse(xml)
-  const rawItems = parsed?.rss?.channel?.item || []
-  const items = Array.isArray(rawItems) ? rawItems : [rawItems]
-
-  const jobs = items.map((item: any, index: number): Job => {
-    const fullTitle = String(item.title?.['#text'] || item.title || '').trim()
-    const separator = fullTitle.lastIndexOf(' - ')
-    const title = separator > 0 ? fullTitle.slice(0, separator).trim() : fullTitle
-    const company = separator > 0 ? fullTitle.slice(separator + 3).trim() : 'DevKG employer'
-    const rawDescription = String(item.description?.['#text'] || item.description || '')
-    const description = stripHtml(rawDescription)
-    const typeMatch = description.match(/\bТип:\s*(.+?)(?=\s+(?:от|до|\d)\s*[\d\s]*\s*(?:KGS|USD|EUR)\b)/i)
-    const employmentType = typeMatch?.[1]?.trim()
-    const url = String(item.link?.['#text'] || item.link || '')
-    const guid = String(item.guid?.['#text'] || item.guid || url || `${title}-${index}`)
-
-    return {
-      id: `devkg-${guid}`,
-      title: title || 'Untitled vacancy',
-      company,
-      location: 'Kyrgyzstan',
-      url,
-      source: 'devkg',
-      remote: detectWorkModes(`${employmentType || ''} ${description}`).includes('remote'),
-      tags: ['DevKG', 'Kyrgyzstan'],
-      postedAt: item.pubDate ? new Date(item.pubDate).toISOString() : new Date().toISOString(),
-      employmentType,
-      ...parseDevKgSalary(description),
-      salaryPeriod: /в месяц|monthly|per month/i.test(description) ? 'month' : undefined,
-      description: description.slice(0, DESC_MAX),
-    }
+  const run = await crawlStandardJobBoard({
+    key: 'source:devkg',
+    fetchPage: (page) => fetchText(`${DEVKG_API_URL}?page=${page}`, { 'X-Locale': 'ru', Accept: 'application/json' }),
+    parsePage: (raw) => parseDevKgPage(raw),
   })
+  const jobs = run.jobs
 
   if (!q.trim()) return jobs
   const needle = q.toLocaleLowerCase('ru')

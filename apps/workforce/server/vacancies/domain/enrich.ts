@@ -445,7 +445,9 @@ export function enrichJob(job: Job): Job {
     skillDetails: coreDetails,
     niceToHaveDetails,
     tools: detectTools(coreDetails),
-    seniority: detectSeniority(title, text),
+    // A level the source states as structured data (DevKG's `experience`)
+    // outranks guessing it from the title and text.
+    seniority: clean.seniority || detectSeniority(title, text),
     managementRole: detectManagementRole(title, text),
     employerType: detectEmployerType(clean, text),
     salaryGross: detectSalaryGross(text),
