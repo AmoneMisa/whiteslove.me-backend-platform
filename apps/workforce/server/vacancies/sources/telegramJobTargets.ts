@@ -38,7 +38,7 @@ const TELEGRAM_CHANNELS: TelegramChannel[] = [
   { handle: 'ISHboor', label: 'IshBor', location: 'Tashkent, Uzbekistan', countryCode: 'UZ', tags: ['Jobs', 'Local', 'EntryLevel', 'Retail'] },
   { handle: 'tg_job', label: 'Работа в Узбекистане', location: 'Uzbekistan', countryCode: 'UZ', tags: ['Jobs', 'Local', 'Retail', 'Production'] },
   { handle: 'work_saleuz', label: 'Worksale.uz', location: 'Uzbekistan', countryCode: 'UZ', tags: ['Jobs', 'Local', 'Retail', 'Service'] },
-  { handle: 'ishqidirish_uz', label: 'Ish Qidirish UZ', location: 'Uzbekistan', countryCode: 'UZ', tags: ['Jobs', 'Local', 'General'] },
+  { handle: 'ishqidirish_uz', label: 'Ищу работу | Узбекистан', location: 'Uzbekistan', countryCode: 'UZ', tags: ['Jobs', 'Local', 'General'] },
 
   { handle: 'jobkz_1', label: 'JobKZ', location: 'Kazakhstan', countryCode: 'KZ', tags: ['General'] },
   { handle: 'devkz_jobs', label: 'DevKZ Jobs', location: 'Kazakhstan', countryCode: 'KZ', tags: ['IT'] },
