@@ -1,0 +1,40 @@
+name: Flats non-housing cleanup
+
+# Hides stored Threads/Facebook posts that carry no housing signal. Dry run unless
+# "apply" is ticked; rows are deactivated, never deleted. This repository is public,
+# so post titles (which hold author names) are cut from the log: only ids are printed.
+
+on:
+  workflow_dispatch:
+    inputs:
+      apply:
+        description: Deactivate the listed posts (otherwise only list them)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: flats-non-housing-cleanup
+  cancel-in-progress: false
+
+jobs:
+  cleanup:
+    runs-on: ubuntu-latest
+    environment: Production
+    steps:
+      - uses: appleboy/ssh-action@v1.2.1
+        with:
+          host: ${{ vars.SERVER_HOST }}
+          username: ${{ vars.SERVER_USER }}
+          key: ${{ secrets.SERVER_SSH_KEY }}
+          command_timeout: 20m
+          script: |
+            set -euo pipefail
+            cd /opt/backend
+            docker compose exec -T \
+              -e NODE_OPTIONS=--max-old-space-size=384 \
+              flats-api \
+              node src/backfill-non-housing-listings.js --preview=500 ${{ inputs.apply && '--apply' || '' }} \
+              | sed -E 's/ \| .*$//'
