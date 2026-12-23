@@ -42,3 +42,15 @@ test('posts about phones and laptops are not housing offers even when they say "
   assert.equal(classifyHousingOffer('Сдам 2-комнатную квартиру на длительный срок 400$'), 'longRent');
   assert.equal(classifyHousingOffer('Аренда студии 28 м2 в центре 500$'), 'longRent');
 });
+
+test('an amount in thousands ("100к в месяц") is not a room count', () => {
+  const post = 'Каждый день прохожу мимо этого магазина в ТЦ.\nЗа год — ни одного покупателя. Ни одного.\nАренда тут минимум 100к в месяц.\nКто знает, как это работает? Объясните, я не понимаю';
+  assert.equal(classifyHousingOffer(post), null);
+  assert.deepEqual(planNonHousingBackfill([row(7, 'Каждый день прохожу мимо', post)]).map((change) => change.id), ['7']);
+  for (const text of ['Аренда 5к в месяц, кто знает?', 'Аренда места 7к $ это много?', 'Аренда зала 1.5к за час', 'Аренда 25 к грн']) {
+    assert.equal(classifyHousingOffer(text), null, text);
+  }
+  for (const text of ['Аренда 2к Чиланзар 400$', 'Аренда 3-к. Юнусабад', 'Аренда 1 к кв центр', 'Аренда, 2к 100к в месяц', 'Аренда Чиланзар 2к']) {
+    assert.equal(classifyHousingOffer(text), 'longRent', text);
+  }
+});
