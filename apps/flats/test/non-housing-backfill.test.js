@@ -54,3 +54,10 @@ test('an amount in thousands ("100к в месяц") is not a room count', () =>
     assert.equal(classifyHousingOffer(text), 'longRent', text);
   }
 });
+
+test('a day rental that names no dwelling but offers check-in ("заселение") is kept', () => {
+  const post = 'Астана\nготова к заселению посуточно\nтуран 55/5 левый берег\nцена: 15к\nдепозит 10к';
+  assert.equal(classifyHousingOffer(post), 'shortRent');
+  assert.deepEqual(planNonHousingBackfill([row(8, 'Астана', post)]), []);
+  assert.equal(classifyHousingOffer('Астана добрый день! Нужна машина на недельку. Есть кто сдает посуточно за 5-10к сутки'), null);
+});

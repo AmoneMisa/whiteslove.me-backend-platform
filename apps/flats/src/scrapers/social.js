@@ -25,7 +25,7 @@ const HOUSING_CONTEXT_RE = /(?:квартир|апартамент|apartament|ga
 // выкупом"). Without a housing word, rooms or an area it is not a listing.
 // Short words need real word boundaries (the JS word-boundary escape ignores Cyrillic): "уй", "uy", "дом",
 // "дім", "house", "home" must not match inside "буй", "рядом", "homework".
-const HOUSING_SIGNAL_RE = /(?:квартир|апартамент|apartament|garsonier|studio|студи|kvartira|пәтер|xona|хона|житл|жиль|комнат|кімнат|будинк|хостел|hostel|койко|однушк|двушк|трешк|трёшк|гостинк|подсел|сдаю|сдаётся|сдается|сдам|здам|здаю|здається|оренду|ijaraga|ijara|жалға|бөлме|(?<![\p{L}\p{N}_])(?:uy|уй|үй|дом(?:а|е|у|ик)?|дім|house|home|кв|жк|жк\.|р-н|район|этаж|поверх|эт|м2|м²)(?![\p{L}\p{N}_]))/iu;
+const HOUSING_SIGNAL_RE = /(?:квартир|апартамент|apartament|garsonier|studio|студи|kvartira|пәтер|xona|хона|житл|жиль|комнат|кімнат|будинк|хостел|hostel|койко|однушк|двушк|трешк|трёшк|гостинк|подсел|заселен|сдаю|сдаётся|сдается|сдам|здам|здаю|здається|оренду|ijaraga|ijara|жалға|бөлме|(?<![\p{L}\p{N}_])(?:uy|уй|үй|дом(?:а|е|у|ик)?|дім|house|home|кв|жк|жк\.|р-н|район|этаж|поверх|эт|м2|м²)(?![\p{L}\p{N}_]))/iu;
 
 // "2к", "3-к.", "1 к кв" are room counts; "100к в месяц" and "5к $" are thousands.
 const ROOMS_SHORTHAND_RE = /(?<!\d|\d[.,])[1-9]\s*-?\s*к(?:\s*кв|(?=\.|\s|$)(?!\.?\s*(?:(?:в|за|на|\/)\s*(?:мес|міс)|[$€₽₴₸]|usd|eur|дол|евро|євро|руб|грн|сум|сўм|тенге|теңге|тг(?!\p{L}))))/iu;
