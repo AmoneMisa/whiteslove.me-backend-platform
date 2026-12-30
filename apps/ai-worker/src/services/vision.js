@@ -67,7 +67,7 @@ async function analyzeNow(inputImages) {
       memorySet(CACHE_PREFIX + key, record, config.visionCacheTtlMs);
       return { cached: false, ...record };
     } catch (error) {
-      if (error?.retryable) cooldownUntil.set(provider, Date.now() + cooldownFor(error));
+      if (error?.retryable) cooldownUntil.set(provider, Date.now() + cooldownFor(error, provider));
       errors.push(`${provider}:${error.message}`);
       log.warn('vision provider failed', { provider, code: error?.code, error: error.message });
     }

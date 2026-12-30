@@ -39,3 +39,12 @@ test('the rate-limit cooldown is far shorter than the failure cooldown', async (
     `rate-limit ${config.visionRateLimitCooldownMs} should be below failure ${config.visionCooldownMs}`,
   );
 });
+
+test('the freellmapi router is benched briefly, a single overloaded provider for the full cooldown', async () => {
+  const { cooldownFor: benchFor } = await import('../src/util/providerCooldown.js');
+  const { config: settings } = await import('../src/config.js');
+  const overloaded = Object.assign(new Error('down'), { status: 502, retryable: true });
+  assert.equal(benchFor(overloaded, 'freellmapi'), settings.visionRateLimitCooldownMs);
+  assert.equal(benchFor(overloaded, 'nvidia'), settings.visionCooldownMs);
+  assert.ok(settings.visionRateLimitCooldownMs < settings.visionCooldownMs);
+});

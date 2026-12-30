@@ -10,12 +10,16 @@ import { config } from '../config.js';
  * through to providers that are out of credit. A provider that says when to
  * come back is taken at its word, capped so a wild Retry-After cannot bench it
  * indefinitely.
+ *
+ * freellmapi is a router over many models and benches each one itself. One
+ * overloaded model says little about the next request, so its outage is short
+ * too; the full cooldown left photos with no working provider at all.
  */
-export function cooldownFor(error) {
+export function cooldownFor(error, provider) {
   if (error?.retryAfterMs != null) {
     return Math.min(error.retryAfterMs, config.visionCooldownMs);
   }
-  return error?.status === 429 ? config.visionRateLimitCooldownMs : config.visionCooldownMs;
+  return error?.status === 429 || provider === 'freellmapi' ? config.visionRateLimitCooldownMs : config.visionCooldownMs;
 }
 
 // A 400/422 whose body says the account or model is the problem. A 400 about
