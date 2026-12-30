@@ -4,7 +4,7 @@ import {attachResolvedSearchGeometry, copyResolvedSearchGeometry} from '../geo/s
 import {getRates} from '../support/fx.js';
 import {refreshAll} from '../scheduling/scheduler.js';
 import {searchPostgresListings} from '../support/postgres-search-fast.js';
-import {searchPostgresMapPoints} from './map-feed.js';
+import {MAP_CARDS_MAX, searchPostgresMapCards, searchPostgresMapPoints} from './map-feed.js';
 import {attachMarketComparisons} from '../geo/market-comparison.js';
 import {attachContactActions, attachListingLines} from '../listing/listing-contact-actions.js';
 import {loadStoredListingLinesWithRegistry} from '../infrastructure/database/listingLineRepository.js';
@@ -182,6 +182,7 @@ export function parseListingFilters(q) {
     includeStats: bool(q.includeStats) === true,
     statsOnly: bool(q.statsOnly) === true,
     mapOnly: bool(q.mapOnly) === true,
+    mapCompact: bool(q.mapCompact) === true,
     priceRangeOnly: bool(q.priceRangeOnly) === true,
   };
 }
@@ -347,7 +348,22 @@ async function tryPostgresSearch({filters, codes, force}) {
   };
 }
 
+export function parseMapCardIds(value) {
+  const ids = String(value || '').split(',').map(Number).filter((id) => Number.isSafeInteger(id) && id > 0);
+  return [...new Set(ids)].slice(0, MAP_CARDS_MAX);
+}
+
 export function installListingRoutes(app) {
+  // Second step of a `mapCompact` map: titles and photos for an opened cluster.
+  app.get('/api/listings/map-cards', async (req, res) => {
+    try {
+      return res.json({cards: await searchPostgresMapCards(parseMapCardIds(req.query.ids))});
+    } catch (err) {
+      console.error('[map-cards] lookup failed:', err?.message ?? err);
+      return res.status(503).json({error: 'Map cards temporarily unavailable', cards: []});
+    }
+  });
+
   app.get('/api/listings', async (req, res) => {
     const force = req.query.refresh === '1' || req.query.refresh === 'true';
 
