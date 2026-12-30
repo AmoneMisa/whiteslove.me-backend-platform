@@ -123,6 +123,8 @@ async function nvidia(request) {
     baseUrl: 'https://integrate.api.nvidia.com/v1',
     apiKey: config.nvidiaApiKey,
     model: config.nvidiaTextModel,
+    // Reasoning is on by default and spends most of the answer's token limit: 33 s instead of 5 s per listing.
+    extraBody: { chat_template_kwargs: { enable_thinking: false } },
   }, request);
 }
 

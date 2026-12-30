@@ -19,11 +19,13 @@ test('falls through groq -> gemini to nvidia, the first that succeeds', async ()
 
   const originalFetch = global.fetch;
   const calledUrls = [];
-  global.fetch = async (url) => {
+  let nvidiaBody;
+  global.fetch = async (url, options) => {
     calledUrls.push(String(url));
     if (String(url).includes('api.groq.com')) return new Response('down', { status: 503 });
     if (String(url).includes('generativelanguage.googleapis.com')) return new Response('down', { status: 503 });
     if (String(url).includes('integrate.api.nvidia.com')) {
+      nvidiaBody = JSON.parse(options.body);
       return new Response(JSON.stringify({ choices: [{ message: { content: JSON.stringify(data) } }] }), {
         status: 200,
         headers: { 'content-type': 'application/json' },
@@ -47,6 +49,7 @@ test('falls through groq -> gemini to nvidia, the first that succeeds', async ()
       payload: apartmentPayload({ text: 'Kvartira ijaraga beriladi', knownFacts: {} }),
     });
     assert.equal(result.provider, 'nvidia');
+    assert.deepEqual(nvidiaBody.chat_template_kwargs, { enable_thinking: false });
     assert.deepEqual(result.data, data);
     assert.deepEqual(calledUrls.map((u) => new URL(u).hostname).filter((h) => h !== 'example.com'), [
       'api.groq.com',

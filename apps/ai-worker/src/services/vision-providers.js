@@ -268,6 +268,8 @@ async function nvidia(images) {
     baseUrl: 'https://integrate.api.nvidia.com/v1',
     apiKey: config.nvidiaApiKey,
     model: config.nvidiaVisionModel,
+    // Reasoning is on by default and spends most of the answer's token limit: 33 s instead of 5 s per listing.
+    extraBody: { chat_template_kwargs: { enable_thinking: false } },
   }, images);
 }
 

@@ -70,7 +70,7 @@ export const config = Object.freeze({
   visionCooldownMs: number('VISION_COOLDOWN_MS', 5 * 60_000, { min: 0, integer: true }),
   // A rate limit is measured in seconds, not minutes; benching a provider
   // for the full cooldown over one turns a momentary limit into an outage.
-  // A text provider that answers 401/402/403/404 (bad key, no credit, retired
+  // A text provider that answers 401/402/403/404/410 (bad key, no credit, retired
   // model) will keep doing so until someone fixes the deployment, so it is
   // benched far longer than a transient failure instead of being re-tried and
   // re-failed by every job.
@@ -96,8 +96,9 @@ export const config = Object.freeze({
   geminiVisionModel: env('GEMINI_VISION_MODEL', 'gemini-3.6-flash'),
   geminiTextModel: env('GEMINI_TEXT_MODEL', env('GEMINI_VISION_MODEL', 'gemini-3.6-flash')),
   nvidiaApiKey: env('NVIDIA_API_KEY'),
-  nvidiaVisionModel: env('NVIDIA_VISION_MODEL', 'meta/llama-3.2-11b-vision-instruct'),
-  nvidiaTextModel: env('NVIDIA_TEXT_MODEL', env('NVIDIA_VISION_MODEL', 'meta/llama-3.2-11b-vision-instruct')),
+  // Text and photos. NVIDIA retires hosted models on a date (HTTP 410 afterwards); the live list is GET /v1/models.
+  nvidiaVisionModel: env('NVIDIA_VISION_MODEL', 'nvidia/nemotron-3.5-super-vl-120b-a12b'),
+  nvidiaTextModel: env('NVIDIA_TEXT_MODEL', env('NVIDIA_VISION_MODEL', 'nvidia/nemotron-3.5-super-vl-120b-a12b')),
   huggingfaceApiKey: env('HUGGINGFACE_API_KEY'),
   huggingfaceVisionModel: env('HUGGINGFACE_VISION_MODEL', 'Qwen/Qwen3-VL-30B-A3B-Instruct'),
   huggingfaceTextModel: env('HUGGINGFACE_TEXT_MODEL', env('HUGGINGFACE_VISION_MODEL', 'Qwen/Qwen3-VL-30B-A3B-Instruct')),

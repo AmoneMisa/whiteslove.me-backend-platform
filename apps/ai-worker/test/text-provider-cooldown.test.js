@@ -19,6 +19,7 @@ test('failures are classified by what they say about the provider', () => {
   assert.equal(failureKind(httpError(404, 'model not found')), 'broken');
   assert.equal(failureKind(httpError(402, 'no remaining credits')), 'broken');
   assert.equal(failureKind(httpError(401)), 'broken');
+  assert.equal(failureKind(httpError(410, 'The model has reached its end of life')), 'broken');
   assert.equal(failureKind(httpError(400, "Model 'gpt-oss' is currently unavailable")), 'broken');
   assert.equal(failureKind(httpError(400, 'response_format json_schema is not supported')), 'request');
   assert.equal(failureKind(httpError(422, 'bad input')), 'request');

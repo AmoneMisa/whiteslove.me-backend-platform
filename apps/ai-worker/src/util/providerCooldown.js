@@ -31,7 +31,7 @@ const NETWORK_CODES = new Set(['ECONNREFUSED', 'ECONNRESET', 'ENOTFOUND', 'EAI_A
  *  rate_limited  429: back off briefly, the provider says when to return.
  *  unavailable   5xx or timeout: transient, the standard cooldown.
  *  network       no HTTP answer at all (DNS, refused, region block): transient.
- *  broken        401/402/403/404 or a 400 naming the model/account: persistent.
+ *  broken        401/402/403/404/410 or a 400 naming the model/account: persistent.
  *  request       anything about this one request (bad JSON, schema): the
  *                provider is fine, so it is not benched.
  */
@@ -39,7 +39,7 @@ export function failureKind(error) {
   const status = error?.status;
   if (status === 429) return 'rate_limited';
   if (status >= 500 || error?.code === 'PROVIDER_TIMEOUT') return 'unavailable';
-  if (status === 401 || status === 402 || status === 403 || status === 404) return 'broken';
+  if (status === 401 || status === 402 || status === 403 || status === 404 || status === 410) return 'broken';
   if (status === 400 || status === 422) {
     const message = String(error?.message || '');
     return BROKEN_BODY.test(message) && !REQUEST_BODY.test(message) ? 'broken' : 'request';
