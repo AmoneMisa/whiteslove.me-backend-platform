@@ -83,5 +83,5 @@ test('the database layer stays DDL-free and the write was split without changing
   assert.match(save, /await writeCandidateRows\(profiles, diagnostic\.handle\)\s+await recordDbSourceRun\(diagnostic\)/)
   const write = db.slice(db.indexOf('async function writeCandidateRows('), db.indexOf('/** Write candidates without recording a source run'))
   assert.match(write, /syncCurrentCandidateKeys\(client, schema\(\)/)
-  assert.match(write, /hiringStatsCache\.clear\(\)/)
+  assert.match(write, /expireHiringAggregates\(\)/)
 })

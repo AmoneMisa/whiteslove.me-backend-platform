@@ -19,8 +19,10 @@ const JOB_STATS_CACHE_TTL_MS = 60_000
 const JOB_STATS_CACHE_MAX_ENTRIES = 250
 const JOB_SALARY_TREND_MAX_POINTS = 750
 // How long a request waits for an aggregate nobody has computed yet. The website gives up after 20 s.
-const JOB_COUNTS_WAIT_MS = 7_000
-const JOB_STATS_WAIT_MS = 2_000
+// Short on purpose: the vacancies themselves are ready in well under a second, and an answer without its
+// aggregates is marked `partial`, so the website shows the list at once and asks again for the numbers.
+const JOB_COUNTS_WAIT_MS = 1_200
+const JOB_STATS_WAIT_MS = 1_200
 const JOB_TOTALS_TTL_MS = 10 * 60_000
 const JOB_STALE_TTL_MS = 6 * 60 * 60_000
 
@@ -660,10 +662,9 @@ const jobTotalsCache = createBackgroundCache<JobTotals>({
   onError: (error) => console.warn('[jobs:db] totals refresh failed:', error.message),
 })
 
-async function queryJobStats(query: JobQuery): Promise<JobStats> {
+async function queryJobStats(query: JobQuery): Promise<JobStats | undefined> {
   const cacheKey = statsCacheKey(query)
-  const stats = await jobStatsCache.get(cacheKey, () => computeJobStats(query), JOB_STATS_WAIT_MS)
-  return stats ?? emptyStats()
+  return jobStatsCache.get(cacheKey, () => computeJobStats(query), JOB_STATS_WAIT_MS)
 }
 
 async function computeJobCounts(query: JobQuery): Promise<JobCounts> {
@@ -892,7 +893,7 @@ async function computeJobStats(query: JobQuery): Promise<JobStats> {
   return stats
 }
 
-export async function queryJobsDb(query: JobQuery): Promise<(JobResponse & { loadedSources: string[] }) | null> {
+export async function queryJobsDb(query: JobQuery): Promise<(JobResponse & { loadedSources: string[]; partial: boolean }) | null> {
   if (!jobsDbEnabled()) return null
   try {
     await ensureSchema()
@@ -920,8 +921,9 @@ export async function queryJobsDb(query: JobQuery): Promise<(JobResponse & { loa
       page: query.page,
       pageSize: query.pageSize,
       sources: counts?.sources ?? {},
-      stats,
+      stats: stats ?? emptyStats(),
       loadedSources: totals?.loadedSources ?? [],
+      partial: !counts || !stats,
     }
   } catch (error) {
     console.warn('[jobs:db] indexed read failed:', (error as Error).message)

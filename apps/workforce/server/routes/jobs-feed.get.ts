@@ -148,15 +148,16 @@ export default defineEventHandler(async (event) => {
   if (!search) {
     const databaseResult = await queryJobsDb(jobQuery)
     if (databaseResult) {
-      setResponseHeader(event, 'Cache-Control', 'private, max-age=30')
+      const { partial, ...feed } = databaseResult
+      setResponseHeader(event, 'Cache-Control', partial ? 'no-store' : 'private, max-age=30')
       return {
-        ...databaseResult,
+        ...feed,
         jobs: databaseResult.jobs.map((job) => ({
           ...job,
           publicId: publicEntityId('job', job.source, job.id),
         })),
         rates: getRates(),
-        warming: false,
+        warming: partial,
         loadedSources: databaseResult.loadedSources,
         pendingSources: [],
         failedSources: [],
@@ -177,15 +178,16 @@ export default defineEventHandler(async (event) => {
     }
     const databaseResult = await queryJobsDb(found ? { ...jobQuery, q: '', searchKeys: [...found.rank.keys()] } : jobQuery)
     if (databaseResult) {
-      setResponseHeader(event, 'Cache-Control', 'private, max-age=30')
+      const { partial, ...feed } = databaseResult
+      setResponseHeader(event, 'Cache-Control', partial ? 'no-store' : 'private, max-age=30')
       return {
-        ...databaseResult,
+        ...feed,
         jobs: databaseResult.jobs.map((job) => ({
           ...job,
           publicId: publicEntityId('job', job.source, job.id),
         })),
         rates: getRates(),
-        warming: false,
+        warming: partial,
         loadedSources: databaseResult.loadedSources,
         pendingSources: [],
         failedSources: [],

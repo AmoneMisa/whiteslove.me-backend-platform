@@ -13,7 +13,7 @@ import { expandHiringProfessionFilters } from '../../../shared/hiringProfessionG
 import { convertCurrency } from '../../utils/support/currency'
 import { toPostgresJson } from '../../../shared/postgresJson'
 import { purgeStaleCandidates, type CandidateRetentionReport } from '../../../shared/privacy/candidateRetention'
-import { BoundedTtlCache } from '../../utils/support/boundedTtlCache'
+import { createBackgroundCache, createSerialLane } from '../../jobs/infrastructure/backgroundCache'
 import {
   publicCandidateGender,
   publicCandidateProfessionKeys,
@@ -31,15 +31,48 @@ const RETENTION_MONTHS = 3
 const SCHEMA_RE = /^[a-z_][a-z0-9_]*$/i
 const HIRING_STATS_CACHE_TTL_MS = 60_000
 const HIRING_STATS_CACHE_MAX_ENTRIES = 250
+const HIRING_STALE_TTL_MS = 60 * 60_000
+const HIRING_TOTALS_TTL_MS = 10 * 60_000
+// Whether the read model is filled decides which store answers, so the first request after a start waits for it.
+const HIRING_TOTALS_WAIT_MS = 15_000
+// The candidates themselves are ready much sooner than their count (seconds for a whole country list). An answer
+// without the count or statistics is marked `partial`: the website shows the list and asks again for the numbers.
+const HIRING_SUMMARY_WAIT_MS = 1_200
+const HIRING_STATS_WAIT_MS = 1_200
+const HIRING_STATS_MAX_ROWS = 50
 
 let pool: Pool | undefined
 let schemaReady: Promise<void> | undefined
 let candidateBackfillComplete = false
 
-const hiringStatsCache = new BoundedTtlCache<string, HiringStatistics>({
+type HiringTotals = { databaseTotal: number; databaseReady: number }
+type HiringSummary = { count: number; sourceCounts: Record<string, number> }
+
+// Both aggregate every matching candidate and only change when a crawl writes. A repeated search is answered with
+// the last value while one refresh runs behind it, each kind on its own connection.
+const cacheOptions = (name: string, freshMs = HIRING_STATS_CACHE_TTL_MS) => ({
+  freshMs,
+  staleMs: HIRING_STALE_TTL_MS,
   maxEntries: HIRING_STATS_CACHE_MAX_ENTRIES,
-  defaultTtlMs: HIRING_STATS_CACHE_TTL_MS,
+  lane: createSerialLane(),
+  onError: (error: Error) => console.warn(`[hiring:db] ${name} refresh failed:`, error.message),
 })
+const hiringStatsCache = createBackgroundCache<HiringStatistics>(cacheOptions('stats'))
+const hiringSummaryCache = createBackgroundCache<HiringSummary>(cacheOptions('summary'))
+const hiringTotalsCache = createBackgroundCache<HiringTotals>(cacheOptions('totals', HIRING_TOTALS_TTL_MS))
+
+/** A crawl wrote candidates: numbers may lag for one read. */
+function expireHiringAggregates() {
+  hiringStatsCache.expire()
+  hiringSummaryCache.expire()
+}
+
+/** Candidates were erased: earlier numbers must not come back. */
+function clearHiringAggregates() {
+  hiringStatsCache.clear()
+  hiringSummaryCache.clear()
+  hiringTotalsCache.clear()
+}
 
 function schema(): string {
   const raw = (process.env.HIRING_DB_SCHEMA || 'hiring').trim()
@@ -54,7 +87,7 @@ export function hiringDbEnabled(): boolean {
 export async function purgeStaleCandidatesNow(): Promise<CandidateRetentionReport> {
   await ensureSchema()
   const report = await purgeStaleCandidates(db(), schema())
-  if (report.deleted) hiringStatsCache.clear()
+  if (report.deleted) clearHiringAggregates()
   return report
 }
 
@@ -311,6 +344,8 @@ export interface DbCandidateFeed {
   count: number
   statistics: HiringStatistics
   sourceCounts: Record<string, number>
+  /** The count or statistics were still being computed; the next request has them. */
+  partial: boolean
 }
 
 function queryList(params: URLSearchParams, key: string): string[] {
@@ -399,11 +434,7 @@ function hiringStatsCacheKey(params: URLSearchParams): string {
   return new URLSearchParams(entries).toString()
 }
 
-async function queryHiringStatistics(params: URLSearchParams): Promise<HiringStatistics> {
-  const cacheKey = hiringStatsCacheKey(params)
-  const cached = hiringStatsCache.get(cacheKey)
-  if (cached) return cached
-
+async function computeHiringStatistics(params: URLSearchParams): Promise<HiringStatistics> {
   const filter = candidateFilter(params)
   const result = await db().query({
     text: `
@@ -428,7 +459,7 @@ async function queryHiringStatistics(params: URLSearchParams): Promise<HiringSta
         GROUP BY sector ORDER BY value DESC, label ASC
       ), profession_counts AS (
         SELECT profession label, COUNT(*)::int value FROM filtered, unnest(professions) profession
-        WHERE profession <> 'Any Role' GROUP BY profession ORDER BY value DESC, label ASC
+        WHERE profession <> 'Any Role' GROUP BY profession ORDER BY value DESC, label ASC LIMIT ${HIRING_STATS_MAX_ROWS}
       ), activity_counts AS (
         SELECT activity_at::date::text date, COUNT(*)::int value FROM filtered
         WHERE activity_at >= NOW() - INTERVAL '60 days' AND activity_at <= NOW()
@@ -439,7 +470,7 @@ async function queryHiringStatistics(params: URLSearchParams): Promise<HiringSta
           MAX(GREATEST(COALESCE(salary_min_usd, salary_max_usd), COALESCE(salary_max_usd, salary_min_usd)))::float8 max_usd
         FROM filtered, unnest(professions) profession
         WHERE COALESCE(salary_min_usd, salary_max_usd) IS NOT NULL AND profession <> 'Any Role'
-        GROUP BY profession ORDER BY count DESC, max_usd DESC, profession ASC
+        GROUP BY profession ORDER BY count DESC, max_usd DESC, profession ASC LIMIT ${HIRING_STATS_MAX_ROWS}
       ), salary_experience AS (
         SELECT CASE
           WHEN experience_years < 2 THEN 0 WHEN experience_years < 4 THEN 1
@@ -484,9 +515,50 @@ async function queryHiringStatistics(params: URLSearchParams): Promise<HiringSta
     `,
     values: filter.values,
   })
-  const statistics = { ...emptyHiringStatistics(), ...(result.rows[0]?.statistics || {}) }
-  hiringStatsCache.set(cacheKey, statistics)
-  return statistics
+  return { ...emptyHiringStatistics(), ...(result.rows[0]?.statistics || {}) }
+}
+
+async function computeHiringTotals(): Promise<HiringTotals> {
+  const result = await db().query(`
+    SELECT COUNT(*)::int database_total,
+      (COUNT(*) FILTER (WHERE public_id IS NOT NULL AND dedupe_key IS NOT NULL))::int database_ready
+    FROM ${schema()}.candidates WHERE active = TRUE
+  `)
+  return {
+    databaseTotal: Number(result.rows[0]?.database_total) || 0,
+    databaseReady: Number(result.rows[0]?.database_ready) || 0,
+  }
+}
+
+async function computeHiringSummary(params: URLSearchParams): Promise<HiringSummary> {
+  const filter = candidateFilter(params)
+  const result = await db().query({
+    text: `
+      WITH filtered AS (
+        SELECT candidate.source_key, candidate.origin
+        FROM ${schema()}.candidate_current current
+        JOIN ${schema()}.candidates candidate ON candidate.id = current.candidate_id
+        WHERE ${filter.where}
+      )
+      SELECT
+        (SELECT COUNT(*)::int FROM filtered) count,
+        COALESCE((SELECT jsonb_object_agg(key, value) FROM (
+          SELECT key, COUNT(*)::int value
+          FROM filtered
+          CROSS JOIN LATERAL unnest(ARRAY(
+            SELECT DISTINCT item FROM unnest(ARRAY[source_key, origin]) item
+            WHERE item IS NOT NULL AND item <> ''
+          )) key
+          GROUP BY key
+        ) x), '{}'::jsonb) source_counts
+    `,
+    values: filter.values,
+  })
+  const row = result.rows[0]
+  return {
+    count: Number(row?.count) || 0,
+    sourceCounts: row?.source_counts || {},
+  }
 }
 
 export async function queryDbCandidates(
@@ -502,10 +574,10 @@ export async function queryDbCandidates(
     const pageValues = [...pageFilter.values, limit, offset]
     const pageLimit = `$${pageValues.length - 1}`
     const pageOffset = `$${pageValues.length}`
-    const summaryFilter = candidateFilter(params)
+    const cacheKey = hiringStatsCacheKey(params)
     const sort = String(params.get('sort') || 'recent').toLowerCase()
 
-    const [pageResult, summaryResult, statistics] = await Promise.all([
+    const [pageResult, totals, summary, statistics] = await Promise.all([
       db().query({
         text: `
           SELECT candidate.data || jsonb_build_object('publicId', candidate.public_id) AS data
@@ -517,42 +589,21 @@ export async function queryDbCandidates(
         `,
         values: pageValues,
       }),
-      db().query({
-        text: `
-          WITH filtered AS (
-            SELECT candidate.source_key, candidate.origin
-            FROM ${schema()}.candidate_current current
-            JOIN ${schema()}.candidates candidate ON candidate.id = current.candidate_id
-            WHERE ${summaryFilter.where}
-          )
-          SELECT
-            (SELECT COUNT(*)::int FROM ${schema()}.candidates WHERE active = TRUE) database_total,
-            (SELECT COUNT(*)::int FROM ${schema()}.candidates
-              WHERE active = TRUE AND public_id IS NOT NULL AND dedupe_key IS NOT NULL) database_ready,
-            (SELECT COUNT(*)::int FROM filtered) count,
-            COALESCE((SELECT jsonb_object_agg(key, value) FROM (
-              SELECT key, COUNT(*)::int value
-              FROM filtered
-              CROSS JOIN LATERAL unnest(ARRAY(
-                SELECT DISTINCT item FROM unnest(ARRAY[source_key, origin]) item
-                WHERE item IS NOT NULL AND item <> ''
-              )) key
-              GROUP BY key
-            ) x), '{}'::jsonb) source_counts
-        `,
-        values: summaryFilter.values,
-      }),
-      queryHiringStatistics(params),
+      hiringTotalsCache.get('all', computeHiringTotals, HIRING_TOTALS_WAIT_MS),
+      hiringSummaryCache.get(cacheKey, () => computeHiringSummary(params), HIRING_SUMMARY_WAIT_MS),
+      hiringStatsCache.get(cacheKey, () => computeHiringStatistics(params), HIRING_STATS_WAIT_MS),
     ])
 
-    const row = summaryResult.rows[0]
-    if (!row) return null
-    if ((Number(row.database_total) || 0) === 0 || Number(row.database_ready) !== Number(row.database_total)) return null
+    if (!totals || totals.databaseTotal === 0 || totals.databaseReady !== totals.databaseTotal) return null
+    const profiles = pageResult.rows.map((item) => item.data).filter(Boolean)
+    // Until the count is ready: what is known to exist, plus one if this page is full.
+    const seen = profiles.length ? offset + profiles.length + (profiles.length === limit ? 1 : 0) : 0
     return {
-      profiles: pageResult.rows.map((item) => item.data).filter(Boolean),
-      count: Number(row.count) || 0,
-      statistics,
-      sourceCounts: row.source_counts || {},
+      profiles,
+      count: summary?.count ?? seen,
+      statistics: statistics ?? emptyHiringStatistics(),
+      sourceCounts: summary?.sourceCounts ?? {},
+      partial: !summary || !statistics,
     }
   } catch (error) {
     console.warn('[hiring:db] indexed read failed:', (error as Error).message)
@@ -605,7 +656,7 @@ async function writeCandidateRows(profiles: CvProfile[], handle: string): Promis
   } finally {
     client.release()
   }
-  hiringStatsCache.clear()
+  expireHiringAggregates()
   return rows.length
 }
 
@@ -855,7 +906,7 @@ export async function pruneDbCandidates(): Promise<number> {
         result.rows.map((row) => String(row.dedupe_key || '')).filter(Boolean),
       )
       await client.query('COMMIT')
-      hiringStatsCache.clear()
+      expireHiringAggregates()
       return result.rowCount || 0
     } catch (error) {
       await client.query('ROLLBACK').catch(() => {})

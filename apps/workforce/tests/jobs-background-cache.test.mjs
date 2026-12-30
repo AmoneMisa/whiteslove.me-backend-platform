@@ -42,3 +42,22 @@ test('a failed refresh is reported and can be retried', async () => {
   assert.deepEqual(errors, ['boom'])
   assert.equal(await values.get('a', async () => 3, 50), 3)
 })
+
+test('expire keeps answering with the last value, clear forgets it', async () => {
+  const values = cache()
+  await values.get('a', async () => 1, 50)
+  values.expire()
+  assert.equal(await values.get('a', later(2, 5), 50), 1)
+  await later(null, 15)()
+  assert.equal(await values.get('a', later(3, 5), 50), 2)
+  values.clear()
+  assert.equal(await values.get('a', later(4, 30), 5), undefined)
+})
+
+test('an aggregate that started before clear is not kept', async () => {
+  const values = cache()
+  const running = values.get('a', later('before erasure', 20), 50)
+  values.clear()
+  await running
+  assert.equal(await values.get('a', async () => 'after erasure', 50), 'after erasure')
+})

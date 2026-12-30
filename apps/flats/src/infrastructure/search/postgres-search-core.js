@@ -103,7 +103,11 @@ export function buildSearchContext({ filters, countries, rates, searchMatches })
   if (filters.sources?.length) where.push(`l.source = ANY(${add(filters.sources.map((v) => String(v).toLowerCase()))}::text[])`);
 
   const customSources = [...new Set((filters.customSources || []).map(String).filter(Boolean))];
-  const publicSource = `(l.source <> 'custom' OR l.data @> '{"curatedSource":true}'::jsonb)`;
+  // A curated website, as opposed to a URL some user added for themselves. The flag lives in `data`, and reading it
+  // unpacks the whole document (~13 kB) of nearly every row: 1.5 s for one country. The sync trigger (migration 043)
+  // puts a custom listing into the public feed table only when it is curated and passes the same visibility
+  // conditions as this WHERE, so being there is the same answer from an index.
+  const publicSource = `(l.source <> 'custom' OR EXISTS (SELECT 1 FROM listing_public_feed_members public_member WHERE public_member.listing_id = l.id))`;
   if (customSources.length) where.push(`(${publicSource} OR l.data->>'customSourceUrl' = ANY(${add(customSources)}::text[]))`);
   else where.push(publicSource);
 
