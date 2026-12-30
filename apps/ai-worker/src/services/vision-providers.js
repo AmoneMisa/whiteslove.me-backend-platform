@@ -1,5 +1,7 @@
 import { config } from '../config.js';
-import { EvidenceField, VISION_FIELDS, emptyVisionResult, sanitizeVision, visionJsonSchema } from '../schemas/vision.js';
+import {
+  EvidenceField, VISION_FIELDS, emptyVisionResult, expandVisionList, sanitizeVision, visionJsonSchema, visionListJsonSchema,
+} from '../schemas/vision.js';
 import { visionPrompt } from '../prompts/vision.js';
 import { fetchJson, parseModelJson } from '../util/httpProvider.js';
 import { resolveFreeLlmApiKey } from '../util/freellmapiKey.js';
@@ -17,7 +19,7 @@ function schemaError(reason) {
 function validate(value) {
   let parsedJson;
   try {
-    parsedJson = parseModelJson(value);
+    parsedJson = expandVisionList(parseModelJson(value));
   } catch (error) {
     throw schemaError(`not JSON (${error.message}); answer began ${JSON.stringify(String(value).slice(0, 120))}`);
   }
@@ -214,20 +216,20 @@ function looksLikeSchemaRejection(error) {
  * A json_schema response_format constrains the sampler instead, so the wrong
  * shape becomes unrepresentable rather than merely discouraged.
  */
-function responseFormatFor(provider) {
+function responseFormatFor(provider, list) {
   if (schemaModeUnsupported.has(provider)) return { type: 'json_object' };
   return {
     type: 'json_schema',
-    json_schema: { name: 'listing_vision', strict: true, schema: visionJsonSchema },
+    json_schema: { name: 'listing_vision', strict: true, schema: list ? visionListJsonSchema : visionJsonSchema },
   };
 }
 
-async function openAiCompatibleVision(provider, { baseUrl, apiKey, model, extraBody = {} }, images) {
+async function openAiCompatibleVision(provider, { baseUrl, apiKey, model, extraBody = {}, list = false }, images) {
   if (!apiKey) {
     throw Object.assign(new Error(`${provider.toUpperCase()}_NOT_CONFIGURED`), { code: 'VISION_PROVIDER_NOT_CONFIGURED' });
   }
   const sent = await sendableImages(provider, images.slice(0, imageLimitFor(provider)));
-  const content = [{ type: 'text', text: visionPrompt(sent.map((image) => image.id)) }];
+  const content = [{ type: 'text', text: visionPrompt(sent.map((image) => image.id), { list }) }];
   for (const { url } of sent) content.push({ type: 'image_url', image_url: { url } });
 
   const send = (responseFormat) => fetchJson(`${baseUrl}/chat/completions`, {
@@ -245,7 +247,7 @@ async function openAiCompatibleVision(provider, { baseUrl, apiKey, model, extraB
 
   let data;
   try {
-    data = await send(responseFormatFor(provider));
+    data = await send(responseFormatFor(provider, list));
   } catch (error) {
     // Not every endpoint implements schema mode, and which ones do changes as
     // freellmapi routes to different upstreams. Rather than maintain a list
@@ -270,6 +272,9 @@ async function freellmapi(images) {
       keyFile: config.freeLlmApiKeyFile,
     }),
     model: config.freeLlmApiVisionModel,
+    // It often routes to Gemma, which refuses the full schema, and it then benches that model for minutes,
+    // so asking again in a simpler way comes too late.
+    list: true,
   }, images);
 }
 

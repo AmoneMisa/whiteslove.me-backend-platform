@@ -98,6 +98,57 @@ export const visionJsonSchema = {
   required: VISION_FIELDS,
 };
 
+/**
+ * The same facts as a list of only what was found.
+ *
+ * Google's Gemma models refuse visionJsonSchema ("a constraint that has too
+ * many states for serving"), whatever its details: thirty-one objects are too
+ * many. The list is accepted, and an answer is about 150 tokens long.
+ */
+export const visionListJsonSchema = {
+  type: 'object',
+  additionalProperties: false,
+  properties: {
+    found: {
+      type: 'array',
+      items: {
+        type: 'object',
+        additionalProperties: false,
+        properties: {
+          field: { type: 'string', enum: VISION_FIELDS },
+          // One type for flags, counts and words: a union is what makes the schema grow.
+          value: { type: 'string' },
+          confidence: { type: 'number' },
+          evidence: { type: 'array', items: { type: 'string' } },
+        },
+        required: ['field', 'value', 'confidence', 'evidence'],
+      },
+    },
+  },
+  required: ['found'],
+};
+
+function listValue(field, raw) {
+  const text = String(raw ?? '').trim().toLowerCase();
+  if (booleanFields.has(field)) return text === 'true' ? true : text === 'false' ? false : null;
+  if (integerFields.has(field)) return /^\d{1,3}$/.test(text) ? Number(text) : null;
+  return text || null;
+}
+
+/** A visionListJsonSchema answer in the shape of visionJsonSchema; any other answer unchanged. */
+export function expandVisionList(answer) {
+  if (!Array.isArray(answer?.found)) return answer;
+  const out = emptyVisionResult();
+  for (const item of answer.found) {
+    if (!VISION_FIELDS.includes(item?.field)) continue;
+    const value = listValue(item.field, item.value);
+    if (value == null) continue;
+    const entry = { value, confidence: item.confidence, evidence: item.evidence };
+    if (out[item.field].value == null || Number(entry.confidence) > Number(out[item.field].confidence)) out[item.field] = entry;
+  }
+  return out;
+}
+
 export function emptyVisionResult() {
   return Object.fromEntries(VISION_FIELDS.map((field) => [field, { value: null, confidence: 0, evidence: [] }]));
 }

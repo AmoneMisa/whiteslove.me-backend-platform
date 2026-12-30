@@ -1,7 +1,6 @@
 import { VISION_FIELDS } from '../schemas/vision.js';
 
-export function visionPrompt(photoLabels = []) {
-  return `Analyze real-estate listing photos and return ONLY one JSON object with exactly these keys: ${VISION_FIELDS.join(', ')}.
+const KEYED_SHAPE = `Analyze real-estate listing photos and return ONLY one JSON object with exactly these keys: ${VISION_FIELDS.join(', ')}.
 
 SHAPE (this is the most common mistake -- read it twice):
 Every key maps to an OBJECT, never to a bare value.
@@ -15,7 +14,19 @@ WRONG -- do not do this:
   {"roomsVisible": 3, "balcony": true, "dishwasherVisible": null}
 
 Output the object directly. Do not introduce it with a sentence, do not wrap it
-in markdown fences, and do not return a single {"value":...} object on its own.
+in markdown fences, and do not return a single {"value":...} object on its own.`;
+
+// Goes with visionListJsonSchema.
+const LIST_SHAPE = `Analyze real-estate listing photos and return ONLY one JSON object. The facts to look for: ${VISION_FIELDS.join(', ')}.
+
+SHAPE:
+{"found": [...]} with one entry for each fact the photos establish:
+  {"field": "balcony", "value": "true", "confidence": 0.9, "evidence": ["photo_2"]}
+value is always a string: "true" or "false", a whole number, or one of the words listed below.
+Wherever the rules below say null, leave the fact out of the list. An empty list is a valid answer.`;
+
+export function visionPrompt(photoLabels = [], { list = false } = {}) {
+  return `${list ? LIST_SHAPE : KEYED_SHAPE}
 Use only the supplied photo labels as evidence IDs.
 
 Evidence rules:
