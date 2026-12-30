@@ -37,6 +37,52 @@ function mapPointFromRow(row) {
   };
 }
 
+/** What placing, colouring and grouping a marker needs; the rest comes from searchPostgresMapCards. */
+function compactMapPointFromRow(row) {
+  const point = mapPointFromRow(row);
+  if (!point) return null;
+  const {id, source, country, lat, lng, price, currency, publicId, district, residenceComplex} = point;
+  return {id, source, country, lat, lng, price, currency, publicId, district, residenceComplex};
+}
+
+// `payload` is the listings row. Its JSONB document stays out of the
+// materialized filtered result and is read only for the rows that are returned.
+const LISTING_PHOTO_SQL = `COALESCE(
+        NULLIF(BTRIM(payload.data->>'photo'), ''),
+        CASE
+          WHEN jsonb_typeof(payload.data->'photos'->0) = 'string'
+            THEN NULLIF(BTRIM(payload.data->'photos'->>0), '')
+          WHEN jsonb_typeof(payload.data->'photos'->0) = 'object'
+            THEN COALESCE(
+              NULLIF(BTRIM(payload.data->'photos'->0->>'link'), ''),
+              NULLIF(BTRIM(payload.data->'photos'->0->>'url'), ''),
+              NULLIF(BTRIM(payload.data->'photos'->0->>'src'), '')
+            )
+          ELSE NULL
+        END
+      )`;
+
+export const MAP_CARDS_MAX = 60;
+
+/** Titles and photos of the listings in an opened map cluster. */
+export async function searchPostgresMapCards(publicIds) {
+  if (!publicIds.length) return [];
+  const {rows} = await pool.query(`
+    SELECT payload.id, payload.title, ${LISTING_PHOTO_SQL} AS photo
+    FROM listings AS payload
+    WHERE payload.id = ANY($1::bigint[])
+      AND payload.active = TRUE
+      AND (payload.source <> 'custom' OR EXISTS (
+        SELECT 1 FROM listing_public_feed_members AS member WHERE member.listing_id = payload.id
+      ))
+  `, [publicIds]);
+  return rows.map((row) => ({
+    publicId: Number(row.id),
+    title: String(row.title || ''),
+    photo: row.photo ? String(row.photo) : null,
+  }));
+}
+
 /**
  * Map reads share the authoritative filter builder with the normal listing
  * search, but use one narrow SQL query rather than consuming 60-row listing
@@ -65,6 +111,9 @@ export async function searchPostgresMapPoints({ filters, countries, rates = null
   const dedupeKey = mapFilters.listingId
     ? `CONCAT_WS(':', LOWER(l.source), UPPER(l.country), l.source_id)`
     : 'l.dedupe_key';
+  // Unpacking a photo out of the listing document takes ten times longer than the
+  // rest of the query, and a map shows photos only for the cluster that is open.
+  const compact = filters.mapCompact === true;
   const where = context.where.join('\n      AND ');
 
   const sql = `
@@ -111,22 +160,7 @@ export async function searchPostgresMapPoints({ filters, countries, rates = null
       points.*,
       totals.total_count,
       totals.point_count,
-      -- Resolve photos only for located deduplicated points, keeping the full
-      -- listing JSONB payload out of the materialized filtered result.
-      COALESCE(
-        NULLIF(BTRIM(payload.data->>'photo'), ''),
-        CASE
-          WHEN jsonb_typeof(payload.data->'photos'->0) = 'string'
-            THEN NULLIF(BTRIM(payload.data->'photos'->>0), '')
-          WHEN jsonb_typeof(payload.data->'photos'->0) = 'object'
-            THEN COALESCE(
-              NULLIF(BTRIM(payload.data->'photos'->0->>'link'), ''),
-              NULLIF(BTRIM(payload.data->'photos'->0->>'url'), ''),
-              NULLIF(BTRIM(payload.data->'photos'->0->>'src'), '')
-            )
-          ELSE NULL
-        END
-      ) AS photo
+      ${compact ? 'NULL' : LISTING_PHOTO_SQL} AS photo
     FROM totals
     LEFT JOIN LATERAL (
       SELECT visible.*
@@ -135,13 +169,13 @@ export async function searchPostgresMapPoints({ filters, countries, rates = null
         AND visible.lng_value BETWEEN -180 AND 180
       ORDER BY visible.created_at DESC NULLS LAST, visible.db_id DESC
     ) AS points ON TRUE
-    LEFT JOIN listings AS payload ON payload.id = points.db_id
+    ${compact ? '' : 'LEFT JOIN listings AS payload ON payload.id = points.db_id'}
   `;
 
   const { rows } = await pool.query(sql, params);
   const points = rows
     .filter((row) => row.db_id != null)
-    .map(mapPointFromRow)
+    .map(compact ? compactMapPointFromRow : mapPointFromRow)
     .filter(Boolean);
   const count = Number(rows[0]?.total_count) || 0;
   const pointCount = Number(rows[0]?.point_count) || 0;

@@ -26,8 +26,9 @@ const hooks = registerHooks({
   },
 });
 let searchPostgresMapPoints;
+let searchPostgresMapCards;
 try {
-  ({searchPostgresMapPoints} = await import('../src/routes/map-feed.js'));
+  ({searchPostgresMapPoints, searchPostgresMapCards} = await import('../src/routes/map-feed.js'));
 } finally {
   hooks.deregister();
 }
@@ -80,4 +81,37 @@ test('a map with no located matches preserves the total without inventing pins',
   assert.deepEqual(result.points, []);
   assert.equal(result.truncated, false);
   assert.equal(result.maxPoints, null);
+});
+
+test('a compact map never opens the listing documents and sends marker fields only', async (t) => {
+  t.mock.method(pool, 'query', async (sql) => {
+    assert.doesNotMatch(sql, /payload|->/u);
+    return {rows: [{
+      db_id: 7, source_id: 'a', source: 'olx', country: 'uz', lat_value: 41.3, lng_value: 69.2, title: 'Flat',
+      price: 300, currency: 'USD', district: 'Chilanzar', residence_complex: null, total_count: 1, point_count: 1,
+    }]};
+  });
+
+  const {points, count} = await searchPostgresMapPoints({filters: {mapCompact: true}, countries: ['UZ']});
+  assert.equal(count, 1);
+  assert.deepEqual(points, [{
+    id: 'a', source: 'olx', country: 'UZ', lat: 41.3, lng: 69.2, price: 300, currency: 'USD',
+    publicId: 7, district: 'Chilanzar', residenceComplex: null,
+  }]);
+});
+
+test('map cards read only the requested public listings', async (t) => {
+  const query = t.mock.method(pool, 'query', async (sql, params) => {
+    assert.match(sql, /payload\.active = TRUE/u);
+    assert.match(sql, /payload\.source <> 'custom' OR EXISTS/u);
+    assert.deepEqual(params, [[7, 9]]);
+    return {rows: [{id: '7', title: 'Flat', photo: 'https://img/7.jpg'}, {id: '9', title: null, photo: null}]};
+  });
+
+  assert.deepEqual(await searchPostgresMapCards([7, 9]), [
+    {publicId: 7, title: 'Flat', photo: 'https://img/7.jpg'},
+    {publicId: 9, title: '', photo: null},
+  ]);
+  await searchPostgresMapCards([]);
+  assert.equal(query.mock.callCount(), 1);
 });
