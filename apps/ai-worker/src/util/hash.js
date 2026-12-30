@@ -31,6 +31,7 @@ function stable(value) {
 // Keep a kind-specific version so improving multilingual CV parsing does not
 // invalidate every other AI cache entry.
 const KIND_PROMPT_VERSION = {
+  apartment: 2, // commissionMonths and prepaidMonths added
   candidate: 2,
 };
 

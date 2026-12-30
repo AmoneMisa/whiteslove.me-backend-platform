@@ -7,7 +7,7 @@ import { jobClusterIdentity, type JobClusterIdentity } from '../../../shared/hir
 import { publicEntityId } from '../../../shared/publicEntityId'
 import { toPostgresJson } from '../../../shared/postgresJson'
 import { BoundedTtlCache } from '../../utils/support/boundedTtlCache'
-import { jobProfessionArea } from '../../vacancies/domain/aggregate'
+import { AGGREGATOR_CHANNELS, jobProfessionArea } from '../../vacancies/domain/aggregate'
 import { classifyJobDirections } from '../../vacancies/domain/jobDirections'
 import { keepUsaForeignerCandidate } from '../../vacancies/domain/jobVisaSponsorship'
 import { groupJobPostings } from '../domain/jobActivity'
@@ -495,12 +495,26 @@ function sqlBuilder(): SqlBuilder {
   }
 }
 
-function filteredWhere(query: JobQuery, sql: SqlBuilder): string {
+export function filteredWhere(query: JobQuery, sql: SqlBuilder): string {
   const parts = [
     'active = TRUE',
     `posted_at >= NOW() - (${sql.add(Math.min(query.maxAgeDays || 14, 14))}::text || ' days')::interval`,
   ]
   if (query.sources.length) parts.push(`source = ANY(${sql.add(query.sources)}::text[])`)
+  // A repost channel's copy gives way to the original, matched by cluster (company, role and place).
+  // The original must be from a source this query shows, or the vacancy would disappear altogether.
+  // Written as a LIMIT 1 lookup, not EXISTS: PostgreSQL answers EXISTS here by first reading every live vacancy.
+  for (const channel of AGGREGATOR_CHANNELS) {
+    const reposts = sql.add(`telegram:https://t.me/${channel.slice(1)}/`)
+    parts.push(`NOT (starts_with(identity_key, ${reposts}) AND cluster_key IS NOT NULL AND (
+      SELECT 1 FROM ${schema()}.vacancies original
+      WHERE original.cluster_key = vacancies.cluster_key AND original.active = TRUE
+        AND NOT starts_with(original.identity_key, ${reposts})
+        AND original.posted_at >= NOW() - (${sql.add(Math.min(query.maxAgeDays || 14, 14))}::text || ' days')::interval
+        ${query.sources.length ? `AND original.source = ANY(${sql.add(query.sources)}::text[])` : ''}
+      LIMIT 1
+    ) IS NOT NULL)`)
+  }
   if (query.countries.length) parts.push(`country = ANY(${sql.add(query.countries)}::text[])`)
   if (query.remote != null) parts.push(`remote = ${sql.add(query.remote)}`)
   if (query.workMode) parts.push(`work_mode = ${sql.add(query.workMode)}`)
