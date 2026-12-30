@@ -74,8 +74,18 @@ services:
         keys.push({ platform: 'ovh', label: 'keyless', enabled: true });
         keys.push({ platform: 'aihorde', label: 'keyless', enabled: true });
 
+        // Broken at NVIDIA since 2026-12-30: the first hangs for 180 s on photos,
+        // the second answers DEGRADED at once. Only these NVIDIA routes are off.
+        // The setting is stored, so to bring a model back set enabled: true
+        // for one deploy; deleting its line changes nothing.
+        const models = [
+          'nvidia/nemotron-3-nano-omni-30b-a3b-reasoning',
+          'nvidia/ising-calibration-1.5-31b',
+        ].map((modelId) => ({ platform: 'nvidia', modelId, enabled: false }));
+
         process.stdout.write(JSON.stringify({
           keys,
+          models,
           routing: { strategy: 'balanced', keySelectionStrategy: 'least-remaining' },
         }));
         NODE
