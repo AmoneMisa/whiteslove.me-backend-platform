@@ -41,6 +41,109 @@ export type WorkSchedule =
 export type ProbationKind = 'probation' | 'noProbation' | 'paidProbation' | 'unpaidProbation'
 export type ExperienceRequirement = 'noExperience' | 'experienceRequired'
 
+/**
+ * Professional directions (сферы) a vacancy can be filtered by. The ids are
+ * the public contract; classification from title/tags/skills lives on the
+ * server (server/vacancies/domain/jobDirections.ts).
+ */
+export type JobDirection =
+  | 'frontend'
+  | 'mobile'
+  | 'backend'
+  | 'fullstack'
+  | 'gamedev'
+  | 'devops'
+  | 'qa'
+  | 'data'
+  | 'security'
+  | 'design'
+  | 'product'
+  | 'healthcare'
+  | 'driving'
+  | 'accounting'
+  | 'hr'
+  | 'marketing'
+  | 'sales'
+  | 'support'
+  | 'office'
+  | 'management'
+  | 'horeca'
+  | 'retail'
+  | 'logistics'
+  | 'legal'
+  | 'education'
+  | 'trades'
+  | 'beauty'
+  | 'content'
+  | 'guarding'
+  | 'auto'
+
+export const JOB_DIRECTIONS: JobDirection[] = [
+  'frontend',
+  'mobile',
+  'backend',
+  'fullstack',
+  'gamedev',
+  'devops',
+  'qa',
+  'data',
+  'security',
+  'design',
+  'product',
+  'healthcare',
+  'driving',
+  'accounting',
+  'hr',
+  'marketing',
+  'sales',
+  'support',
+  'office',
+  'management',
+  'horeca',
+  'retail',
+  'logistics',
+  'legal',
+  'education',
+  'trades',
+  'beauty',
+  'content',
+  'guarding',
+  'auto',
+]
+
+export const JOB_DIRECTION_LABELS: Record<JobDirection, { en: string; ru: string }> = {
+  frontend: { en: 'Frontend', ru: 'Фронтенд' },
+  mobile: { en: 'Mobile (iOS / Android / cross-platform)', ru: 'Мобильная разработка' },
+  backend: { en: 'Backend', ru: 'Бэкенд' },
+  fullstack: { en: 'Fullstack', ru: 'Фулстек' },
+  gamedev: { en: 'Game development', ru: 'Разработка игр' },
+  devops: { en: 'DevOps / SRE', ru: 'DevOps / SRE' },
+  qa: { en: 'QA / Testing', ru: 'QA / Тестирование' },
+  data: { en: 'Data / Analytics / ML', ru: 'Данные / Аналитика / ML' },
+  security: { en: 'Information security', ru: 'Информационная безопасность' },
+  design: { en: 'Design', ru: 'Дизайн' },
+  product: { en: 'Product', ru: 'Продукт' },
+  healthcare: { en: 'Healthcare / Medicine', ru: 'Медицина / Здравоохранение' },
+  driving: { en: 'Driving / Delivery', ru: 'Водители / Доставка' },
+  accounting: { en: 'Accounting / Finance', ru: 'Бухгалтерия / Финансы' },
+  hr: { en: 'HR / Recruitment', ru: 'HR / Рекрутинг' },
+  marketing: { en: 'Marketing / SMM / Targeting', ru: 'Маркетинг / SMM / Таргет' },
+  sales: { en: 'Sales / Account management', ru: 'Продажи / Работа с клиентами' },
+  support: { en: 'Customer support / Call center', ru: 'Поддержка / Колл-центр' },
+  office: { en: 'Office / Administration / Secretary', ru: 'Офис / Администрирование / Секретарь' },
+  management: { en: 'Management', ru: 'Управление / Руководство' },
+  horeca: { en: 'Restaurants / HoReCa', ru: 'Рестораны / HoReCa' },
+  retail: { en: 'Retail / Cashier', ru: 'Розница / Кассиры' },
+  logistics: { en: 'Logistics / Warehouse', ru: 'Логистика / Склад' },
+  legal: { en: 'Legal', ru: 'Юриспруденция' },
+  education: { en: 'Education / Teaching', ru: 'Образование' },
+  trades: { en: 'Construction / Manufacturing / Trades', ru: 'Строительство / Производство / Рабочие специальности' },
+  beauty: { en: 'Beauty / Wellness', ru: 'Красота / Велнес' },
+  content: { en: 'Content / Media / Editorial', ru: 'Контент / Медиа / Редакция' },
+  guarding: { en: 'Security guarding', ru: 'Охрана' },
+  auto: { en: 'Auto service', ru: 'Автосервис' },
+}
+
 export const EMPLOYMENT_KINDS: EmploymentKind[] = [
   'fulltime',
   'parttime',
@@ -127,6 +230,7 @@ export interface Job {
   riskReasons?: string[]
   suspicious?: boolean
   suspicionReasons?: string[]
+  directions?: JobDirection[]
 }
 
 export type JobSource =
@@ -208,6 +312,8 @@ export interface JobQuery {
    * was matched by Elasticsearch and everything else (filters, order, paging, statistics) is the database's job.
    */
   searchKeys?: string[]
+  /** Multi-select OR: a vacancy matches when it belongs to any requested direction. */
+  directions?: JobDirection[]
 }
 
 export interface SalaryStat {

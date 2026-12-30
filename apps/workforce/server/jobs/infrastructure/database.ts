@@ -8,6 +8,7 @@ import { publicEntityId } from '../../../shared/publicEntityId'
 import { toPostgresJson } from '../../../shared/postgresJson'
 import { BoundedTtlCache } from '../../utils/support/boundedTtlCache'
 import { jobProfessionArea } from '../../vacancies/domain/aggregate'
+import { classifyJobDirections } from '../../vacancies/domain/jobDirections'
 import { keepUsaForeignerCandidate } from '../../vacancies/domain/jobVisaSponsorship'
 import { groupJobPostings } from '../domain/jobActivity'
 import { findProbableJobOriginal } from '../domain/jobOriginal'
@@ -148,7 +149,8 @@ export function jobRow(job: Job, syncToken: string) {
     // The role this posting advertises (shared/hiring/jobCluster.ts): what
     // repost detection and employer collections group by.
     cluster_key: clusterOf(job)?.key ?? null,
-    data: job,
+    // Kept inside the document: its GIN index answers the direction filter, no column needed.
+    data: { ...job, directions: classifyJobDirections(job) },
   }
 }
 
@@ -537,6 +539,10 @@ function filteredWhere(query: JobQuery, sql: SqlBuilder): string {
   if (query.skills.length) {
     parts.push(`skills @> ${sql.add(query.skills.map((value) => value.toLocaleLowerCase('en')))}::text[]`)
   }
+  if (query.directions?.length) {
+    // Separate conditions, because an index on a document cannot answer `@> ANY(...)`.
+    parts.push(`(${query.directions.map((direction) => `data @> ${sql.add(JSON.stringify({ directions: [direction] }))}::jsonb`).join(' OR ')})`)
+  }
   if (query.language) {
     const language = query.language.toLocaleLowerCase('en')
     const key = query.languageLevel ? `${language}:${query.languageLevel.toLocaleLowerCase('en')}` : language
@@ -621,6 +627,7 @@ function statsCacheKey(query: JobQuery): string {
     languageLevel: query.languageLevel?.toLocaleLowerCase('en') ?? null,
     excludeLanguages: normalizedList(query.excludeLanguages),
     skills: normalizedList(query.skills),
+    directions: normalizedList(query.directions ?? []),
     // thousands of keys: a digest of them, not the list
     searchKeys: query.searchKeys
       ? createHash('sha1').update([...query.searchKeys].sort().join('\n')).digest('base64url')
