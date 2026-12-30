@@ -35,16 +35,20 @@ export function createBackgroundCache<V>(options: Options) {
   const fresh = new BoundedTtlCache<string, V>({ maxEntries: options.maxEntries, defaultTtlMs: options.freshMs })
   const stale = new BoundedTtlCache<string, V>({ maxEntries: options.maxEntries, defaultTtlMs: options.staleMs })
   const running = new Map<string, Promise<V | undefined>>()
+  let generation = 0
 
   function refresh(key: string, compute: () => Promise<V>): Promise<V | undefined> {
     const active = running.get(key)
     if (active) return active
+    const startedIn = generation
     const queued = options.lane(compute)
     if (!queued) return Promise.resolve(undefined)
     const task = queued
       .then((value) => {
-        fresh.set(key, value)
-        stale.set(key, value)
+        if (startedIn === generation) {
+          fresh.set(key, value)
+          stale.set(key, value)
+        }
         return value
       })
       .catch((error) => {
@@ -57,6 +61,16 @@ export function createBackgroundCache<V>(options: Options) {
   }
 
   return {
+    /** Data changed: recompute on the next read, but keep answering with the last value meanwhile. */
+    expire() {
+      fresh.clear()
+    },
+    /** Data was erased: nothing computed before may be served again. */
+    clear() {
+      fresh.clear()
+      stale.clear()
+      generation += 1
+    },
     async get(key: string, compute: () => Promise<V>, waitMs: number): Promise<V | undefined> {
       const current = fresh.get(key)
       if (current !== undefined) return current

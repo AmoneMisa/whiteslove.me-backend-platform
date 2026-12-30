@@ -22,6 +22,17 @@ test('map feed uses one narrow PostgreSQL query instead of listing-page fanout',
   assert.doesNotMatch(source, /MAP_PAGE_SIZE/u);
 });
 
+test('the public source filter does not unpack every listing document', async () => {
+  const source = await readFile(new URL('../src/infrastructure/search/postgres-search-core.js', import.meta.url), 'utf8');
+  const trigger = await readFile(new URL('../migrations/043_curated_public_feed.sql', import.meta.url), 'utf8');
+
+  // Reading data->curatedSource per row cost 1.5 s for one country in production.
+  assert.doesNotMatch(source, /l\.data @> '\{"curatedSource"/u);
+  assert.match(source, /l\.source <> 'custom' OR EXISTS \(SELECT 1 FROM listing_public_feed_members public_member WHERE public_member\.listing_id = l\.id\)/u);
+  // The replacement is equivalent only while the trigger admits a custom listing on exactly these conditions.
+  assert.match(trigger, /IF NEW\.active = TRUE\s+AND \(NEW\.source <> 'custom' OR NEW\.data @> '\{"curatedSource":true\}'::jsonb\)\s+AND NOT NEW\.commercial\s+AND NEW\.listing_kind <> 'propertyWanted'\s+AND NEW\.listing_status NOT IN \('sold', 'rented', 'closed', 'outdated'\)\s+THEN/u);
+});
+
 test('cursor pages carry total and use limit plus one instead of repeated exact counts', async () => {
   const source = await readFile(new URL('../src/infrastructure/search/postgres-search-core.js', import.meta.url), 'utf8');
   const wrapper = await readFile(new URL('../src/support/postgres-search.js', import.meta.url), 'utf8');

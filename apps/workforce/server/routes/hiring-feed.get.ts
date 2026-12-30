@@ -479,7 +479,7 @@ export default defineEventHandler(async (event) => {
           })),
       ]
       const counts = databaseFeed.sourceCounts
-      setResponseHeader(event, 'Cache-Control', 'private, max-age=30')
+      setResponseHeader(event, 'Cache-Control', databaseFeed.partial ? 'no-store' : 'private, max-age=30')
       return {
         count: databaseFeed.count,
         profiles: databaseFeed.profiles.map((profile) => publicProfile(profile, locale)),
@@ -492,7 +492,7 @@ export default defineEventHandler(async (event) => {
         lastCrawlAt: [...persistedSourceRuns.map((run) => run.lastSuccessAt || ''), ...sourceStatuses.map((item) => item.checkedAt)]
           .filter(Boolean).sort().pop() || null,
         funnel: { parsed: 0, duplicate: 0, expired: 0, visibilityRejected: 0, shown: databaseFeed.count },
-        warming: false,
+        warming: databaseFeed.partial,
         engine: 'postgresql',
         filters: {
           countries: params.get('countries') || '', city: params.get('city') || '', query: params.get('query') || '',

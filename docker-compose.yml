@@ -793,7 +793,7 @@ services:
       <<: *subscriptions-environment
       TELEGRAM_SUBSCRIPTION_BOT_ENABLED: ${TELEGRAM_SUBSCRIPTION_BOT_ENABLED:-off}
       TELEGRAM_SUBSCRIPTION_BOT_TOKEN: ${TELEGRAM_SUBSCRIPTION_BOT_TOKEN:-}
-      SITE_BASE_URL: ${SITE_INTERNAL_URL:-https://whiteslove.me}
+      SITE_BASE_URL: ${SITE_INTERNAL_URL:-http://frontend:3000}
       SITE_PUBLIC_URL: ${SITE_PUBLIC_URL:-https://whiteslove.me}
       FLAT_API_URL: http://flats-api:4000
       SUBSCRIPTION_POLL_SECONDS: ${SUBSCRIPTION_POLL_SECONDS:-60}
