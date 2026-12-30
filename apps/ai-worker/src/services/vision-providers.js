@@ -100,8 +100,20 @@ const PROVIDER_IMAGE_LIMITS = Object.freeze({
 // only supports base64 encoded image data"), and Gemini's OpenAI-compatible
 // layer answers a remote URL with a bare INVALID_ARGUMENT. Everyone else
 // takes the URL, which is far cheaper than shipping the file, so only these
-// two pay the download.
+// two pay the download for a public photo.
 const PROVIDERS_NEEDING_INLINE_IMAGES = new Set(['cloudflare', 'gemini']);
+
+/**
+ * Whether only this deployment can open the link. Telegram photos are served
+ * by flats-api under its Docker service name, which no provider can resolve,
+ * so the file itself has to be sent, whoever the provider is.
+ */
+export function isInternalUrl(url) {
+  if (!URL.canParse(url)) return false;
+  const host = new URL(url).hostname;
+  if (/^\d+(\.\d+){3}$/.test(host)) return /^(0|10|127|169\.254|192\.168|172\.(1[6-9]|2\d|3[01]))\./.test(host);
+  return host.startsWith('[') || (/^https?:/i.test(url) && !host.includes('.'));
+}
 
 // Base64 inflates by a third, and a provider that refuses the payload costs
 // the same failover hop as one that refuses the URL.
@@ -129,23 +141,39 @@ async function toInlineImage(url) {
   return `data:${type};base64,${buffer.toString('base64')}`;
 }
 
+// One listing goes down the whole provider chain; its photos are downloaded once.
+const inlineByImage = new WeakMap();
+
+function inlineImage(image) {
+  let pending = inlineByImage.get(image);
+  if (!pending) {
+    pending = toInlineImage(image.url);
+    inlineByImage.set(image, pending);
+    // A failed download may work for the next provider.
+    pending.catch(() => inlineByImage.delete(image));
+  }
+  return pending;
+}
+
 /**
- * Image URLs as the given provider will accept them.
+ * The images to send, with URLs the given provider will accept.
  *
- * For a provider that needs the bytes inline, photos are taken in order until
+ * Where the bytes have to go inline, photos are taken in order until
  * the request budget is spent. Dropping the tail is much better than the
  * alternative: an oversized body is refused whole, so one photo too many
  * costs the listing every photo.
  */
-async function imageUrlsFor(provider, images) {
-  if (!PROVIDERS_NEEDING_INLINE_IMAGES.has(provider)) return images.map((image) => image.url);
-
-  const inlined = [];
+async function sendableImages(provider, images) {
+  const sendable = [];
   let budget = MAX_INLINE_REQUEST_BYTES;
   for (const image of images) {
+    if (!PROVIDERS_NEEDING_INLINE_IMAGES.has(provider) && !isInternalUrl(image.url)) {
+      sendable.push(image);
+      continue;
+    }
     let dataUri;
     try {
-      dataUri = await toInlineImage(image.url);
+      dataUri = await inlineImage(image);
     } catch (error) {
       // One unreachable photo should not lose the rest of the listing.
       log.warn('vision image inline failed', { provider, code: error?.code, error: error.message });
@@ -153,13 +181,13 @@ async function imageUrlsFor(provider, images) {
     }
     if (dataUri.length > budget) break;
     budget -= dataUri.length;
-    inlined.push(dataUri);
+    sendable.push({ id: image.id, url: dataUri });
   }
 
-  if (!inlined.length) {
+  if (!sendable.length) {
     throw Object.assign(new Error('VISION_NO_INLINE_IMAGES'), { code: 'VISION_NO_INLINE_IMAGES' });
   }
-  return inlined;
+  return sendable;
 }
 
 export function imageLimitFor(provider) {
@@ -198,10 +226,9 @@ async function openAiCompatibleVision(provider, { baseUrl, apiKey, model, extraB
   if (!apiKey) {
     throw Object.assign(new Error(`${provider.toUpperCase()}_NOT_CONFIGURED`), { code: 'VISION_PROVIDER_NOT_CONFIGURED' });
   }
-  const selected = images.slice(0, imageLimitFor(provider));
-  const urls = await imageUrlsFor(provider, selected);
-  const content = [{ type: 'text', text: visionPrompt(selected.map((image) => image.id)) }];
-  for (const url of urls) content.push({ type: 'image_url', image_url: { url } });
+  const sent = await sendableImages(provider, images.slice(0, imageLimitFor(provider)));
+  const content = [{ type: 'text', text: visionPrompt(sent.map((image) => image.id)) }];
+  for (const { url } of sent) content.push({ type: 'image_url', image_url: { url } });
 
   const send = (responseFormat) => fetchJson(`${baseUrl}/chat/completions`, {
     method: 'POST',
@@ -325,7 +352,7 @@ async function cloudflare(images) {
             role: 'user',
             content: [
               { type: 'text', text: visionPrompt([image.id]) },
-              { type: 'image_url', image_url: { url: await toInlineImage(image.url) } },
+              { type: 'image_url', image_url: { url: await inlineImage(image) } },
             ],
           }],
           max_tokens: 3200,
