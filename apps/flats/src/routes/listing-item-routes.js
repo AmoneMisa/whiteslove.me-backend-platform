@@ -107,7 +107,7 @@ export function installListingItemRoutes(app) {
   // The same contact's other listings, one per property, for the popup's
   // "other listings from this contact" tab.
   app.get('/api/listing/by-public-id/:publicId/contact-listings', async (req, res) => {
-    if (!checkRate(req, res, 'contactListings', 500)) return;
+    if (!checkBudget(req, res, 'contactListings', 120, 60_000)) return;
     const publicId = Number(req.params.publicId);
     if (!Number.isInteger(publicId) || publicId <= 0) {
       return res.status(400).json({error: 'Invalid public id'});
