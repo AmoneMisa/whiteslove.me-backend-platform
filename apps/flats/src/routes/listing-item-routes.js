@@ -6,7 +6,7 @@ import {
 } from '../availability/availability.js';
 import {fetchOlxOffer} from '../scrapers/olx.js';
 import {validateCustomSource} from '../sources/custom-source-queue.js';
-import {checkRate} from '../support/request-rate-limit.js';
+import {checkBudget, checkRate} from '../support/request-rate-limit.js';
 import {pool} from '../infrastructure/database/pool.js';
 import {readListingActivity, readListingDuplicates} from '../infrastructure/database/listingActivityRepository.js';
 import {findContactListings, getOwner, isOwnerKey, listOwners, loadStoredListingLinesWithRegistry, parseOwnerCursor} from '../infrastructure/database/listingLineRepository.js';
@@ -37,7 +37,9 @@ async function readStoredListing({source, country, id}) {
 export function installListingItemRoutes(app) {
   for (const [path, read] of [['history', readListingActivity], ['duplicates', readListingDuplicates]]) {
     app.get(`/api/listing/by-public-id/:publicId/${path}`, async (req, res) => {
-      if (!checkRate(req, res, 'listingActivity', 100)) return;
+      // The popup asks for both sections at once, so each has its own budget and
+      // a burst is allowed: a minimum gap between requests always failed one.
+      if (!checkBudget(req, res, `listingActivity:${path}`, 120, 60_000)) return;
       const publicId = Number(req.params.publicId);
       if (!Number.isSafeInteger(publicId) || publicId <= 0) return res.status(400).json({error: 'Invalid public id'});
       if (req.query.before != null && !/^\d{1,19}$/u.test(String(req.query.before))) return res.status(400).json({error: 'Invalid cursor'});
